@@ -55,9 +55,9 @@ def main():
             "save_dir": str(models_dir / "paraphrase-multilingual-MiniLM-L12-v2"),
         },
         {
-            "repo_id": "cross-encoder/ms-marco-MiniLM-L-6-v2",
-            "ms_id": "cross-encoder/ms-marco-MiniLM-L-6-v2",
-            "save_dir": str(models_dir / "ms-marco-MiniLM-L-6-v2"),
+            "repo_id": "BAAI/bge-reranker-base",
+            "ms_id": "BAAI/bge-reranker-base",
+            "save_dir": str(models_dir / "bge-reranker-base"),
         },
     ]
 

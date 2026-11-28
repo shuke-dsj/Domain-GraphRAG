@@ -94,7 +94,46 @@ relation_types:
   # 允许 LLM 自主发现的额外关系
   allow_free: true
 
-# 消歧配置
+# 关系主宾类型约束（EDC 校验）
+relation_schemas:
+  - relation_type: 测量
+    source_types: [测井仪器, 测井曲线, 工艺]
+    target_types: [参数, 岩性, 油气层, 地层]
+  - relation_type: 属于
+    source_types: [岩性, 地层, 测井曲线, 参数]
+    target_types: [油气层, 岩性, 地层]
+  - relation_type: 包含
+    source_types: [设备, 地层, 油气层, 工艺]
+    target_types: [设备, 岩性, 参数, 操作步骤]
+  - relation_type: 指示
+    source_types: [测井曲线, 参数]
+    target_types: [岩性, 油气层, 故障模式]
+
+# 高价值 Few-shot 示例（HyperFact + EDC 格式示范）
+few_shot_examples:
+  - input: "现场解释中 NMR 测井通常设定 T2 截止值 33ms，用于区分砂岩束缚流体与可动流体。"
+    output:
+      entities:
+        - {name: "NMR", type: "测井曲线", description: "核磁共振测井简称", context_definition: "用于流体识别与孔隙度评价的核磁测井方法"}
+        - {name: "T2截止值", type: "参数", description: "弛豫时间分界阈值", context_definition: "区分束缚与自由流体的 T2 时间门限"}
+        - {name: "砂岩", type: "岩性", description: "碎屑岩骨架", context_definition: "赋存可动流体的储层岩石"}
+      facts:
+        - {statement: "NMR测井设定T2截止值33ms用于区分砂岩束缚流体与可动流体。", entities: ["NMR", "T2截止值", "砂岩"], qualifiers: {"截止值": "33ms", "适用岩性": "砂岩"}, evidence: "NMR 测井通常设定 T2 截止值 33ms"}
+      relations:
+        - {source: "NMR", target: "砂岩", relation_type: "测量", qualifiers: {"截止值": "33ms"}, evidence: "NMR 测井通常设定 T2 截止值 33ms"}
+
+# 消歧与非破坏性同义边参数（模块 5 SynonymEdgeEngine 读取）
 disambiguation:
-  coarse_similarity_threshold: 0.5
-  high_freq_ratio: 3.0        # 高频词/低频词 > 此值 → 低频词可能是别名
+  auto_vector_threshold: 0.88
+  review_vector_threshold: 0.72
+  lexical_threshold: 0.45
+  polysemy_sim_threshold: 0.55
+
+# 领域缩写与规范同义词典（用于非破坏性 [:SYNONYM_OF] 同义边精确对齐）
+abbreviations:
+  NMR: 核磁共振测井
+  GR: 自然伽马
+  ESP: 潜油电泵
+  BOP: 防喷器
+  SP: 自然电位
+  AC: 声波时差

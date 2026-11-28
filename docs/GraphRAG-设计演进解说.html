@@ -1,0 +1,2643 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从一份扫描件到一条可溯源的证据链 · 领域 GraphRAG 设计手记</title>
+<meta name="description" content="领域 GraphRAG 六模块改造的真实过程：OCR、Contextual 父子分块、HyperFact 抽取、entity_id 建图、HippoRAG 2 双路召回与 PPR。">
+<style>
+:root{
+  --paper:#f6f2e9;
+  --paper-2:#fcf9f2;
+  --ink:#1b1a17;
+  --ink-2:#3d3a34;
+  --muted:#6f685c;
+  --rule:#d9d1c2;
+  --rule-soft:#e8e1d3;
+  --rust:#b0431f;
+  --teal:#0f6b60;
+  --blue:#2a5a86;
+  --gold:#9a7420;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;
+  --serif:"Songti SC","Noto Serif SC","Source Han Serif SC","SimSun",serif;
+  --mono:"Cascadia Code","JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --shadow:0 1px 0 rgba(0,0,0,.04),0 10px 26px -22px rgba(0,0,0,.45);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--sans);font-size:16.5px;line-height:1.92;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(1100px 620px at 88% -8%,rgba(176,67,31,.075),transparent 58%),
+    radial-gradient(900px 520px at 6% 6%,rgba(15,107,96,.055),transparent 55%),
+    linear-gradient(180deg,rgba(255,255,255,.25),transparent 30%);
+}
+::selection{background:rgba(176,67,31,.18)}
+a{color:var(--teal);text-decoration:none;border-bottom:1px solid rgba(15,107,96,.28);word-break:break-word}
+a:hover{border-bottom-color:var(--teal)}
+img,svg{max-width:100%}
+p{margin:0 0 16px}
+strong{font-weight:600}
+em{font-style:normal;color:var(--rust)}
+mark{background:linear-gradient(180deg,transparent 58%,rgba(154,116,32,.28) 58% 92%,transparent 92%);color:inherit;padding:0 2px}
+
+/* ── progress ── */
+#progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:70;pointer-events:none}
+#progress span{display:block;height:100%;background:linear-gradient(90deg,var(--rust),var(--gold));transform:scaleX(0);transform-origin:0 50%}
+
+/* ── rail ── */
+.rail{
+  position:fixed;inset:0 auto 0 0;width:252px;padding:28px 22px 26px;z-index:40;
+  border-right:1px solid var(--rule-soft);background:rgba(247,243,235,.94);
+  backdrop-filter:blur(10px);display:flex;flex-direction:column;gap:16px;overflow-y:auto;
+}
+.rail .brand{font:600 10.5px/1.6 var(--mono);letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+.rail .brand strong{display:block;margin-top:7px;font:600 18px/1.35 var(--serif);letter-spacing:.02em;color:var(--ink);text-transform:none}
+.rail nav{display:flex;flex-direction:column;gap:1px}
+.rail nav a{
+  display:grid;grid-template-columns:26px 1fr;gap:7px;padding:8px 8px 8px 7px;
+  border:0;border-left:2px solid transparent;color:var(--ink-2);font-size:13px;line-height:1.5;
+}
+.rail nav a .n{font:10.5px/1.9 var(--mono);color:var(--muted);letter-spacing:.03em}
+.rail nav a:hover{background:rgba(0,0,0,.035)}
+.rail nav a.active{border-left-color:var(--rust);background:rgba(176,67,31,.065);color:var(--ink)}
+.rail nav a.active .n{color:var(--rust)}
+.rail .tools{margin-top:auto;padding-top:14px;border-top:1px solid var(--rule-soft);display:flex;flex-direction:column;gap:9px}
+.switch{
+  appearance:none;border:1px solid var(--rule);background:var(--paper-2);color:var(--ink-2);
+  font:12px/1 var(--mono);letter-spacing:.04em;padding:9px 10px;cursor:pointer;text-align:left;
+}
+.switch:hover{border-color:var(--rust);color:var(--rust)}
+.switch::before{content:"◐ ";color:var(--rust)}
+.rail .hint{font:10.5px/1.7 var(--mono);color:var(--muted)}
+
+/* ── mobile nav ── */
+.topnav{display:none}
+
+/* ── shell ── */
+.shell{margin-left:252px;position:relative;z-index:1}
+.wrap{max-width:1000px;margin:0 auto;padding:0 56px}
+
+/* ── hero ── */
+.hero{padding:78px 0 54px;border-bottom:1px solid var(--rule);position:relative}
+.hero .wrap{max-width:1120px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,.78fr);gap:40px;align-items:center}
+.stamp{display:flex;align-items:center;gap:10px;font:10.5px/1.6 var(--mono);letter-spacing:.16em;color:var(--rust);text-transform:uppercase}
+.stamp::before{content:"";width:28px;height:1px;background:var(--rust)}
+.hero h1{
+  margin:18px 0 20px;font:600 clamp(34px,4vw,58px)/1.12 var(--serif);
+  letter-spacing:-.015em;max-width:14em;
+}
+.hero h1 em{color:var(--rust);font-style:normal}
+.dek{max-width:660px;font-size:17.5px;line-height:1.95;color:var(--ink-2)}
+.meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 36px;margin-top:30px;padding-top:20px;border-top:1px solid var(--rule)}
+.meta dl{margin:0}
+.meta dt{font:10px/1.4 var(--mono);letter-spacing:.13em;color:var(--muted);text-transform:uppercase}
+.meta dd{margin:4px 0 0;font-size:14px;line-height:1.55}
+.hero-art{margin:0}
+.hero-art svg{display:block;width:100%;height:auto}
+.scrollcue{margin-top:26px;font:10.5px var(--mono);color:var(--muted);letter-spacing:.1em}
+.scrollcue::after{content:" ↓";color:var(--rust)}
+
+/* ── chapter ── */
+.chapter{padding:74px 0 26px;border-bottom:1px solid var(--rule-soft);scroll-margin-top:70px}
+.ch-head{display:flex;align-items:flex-start;gap:18px;margin-bottom:20px}
+.ch-no{
+  flex:0 0 auto;margin-top:5px;padding:6px 7px;border:1px solid rgba(176,67,31,.38);
+  font:600 12px/1 var(--mono);letter-spacing:.09em;color:var(--rust)
+}
+.ch-kicker{font:10.5px/1.5 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:7px}
+.ch-title{margin:0;font:600 clamp(27px,3.1vw,37px)/1.3 var(--serif);letter-spacing:-.01em}
+.ch-lead{max-width:790px;margin:4px 0 30px;font-size:17px;line-height:1.95;color:var(--ink-2)}
+h3{margin:40px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--rule-soft);font:600 21px/1.5 var(--serif)}
+h4{margin:26px 0 8px;font:600 15.5px/1.55 var(--sans)}
+h5{margin:18px 0 6px;font:600 14.5px/1.55 var(--sans)}
+.dense p{font-size:15.5px;line-height:1.86}
+
+/* ── grids & cards ── */
+.grid{display:grid;gap:14px;margin:22px 0}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.card{background:var(--paper-2);border:1px solid var(--rule);padding:17px 18px 15px;box-shadow:var(--shadow)}
+.card .num{font:600 11px/1 var(--mono);letter-spacing:.1em;color:var(--rust)}
+.card h5{margin:7px 0 5px;font:600 15px/1.5 var(--sans)}
+.card p{margin:0;font-size:13.6px;line-height:1.78;color:var(--ink-2)}
+.card .big{display:block;font:600 27px/1.1 var(--serif);letter-spacing:-.02em;margin:4px 0 2px}
+
+/* ── kpis ── */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);margin:28px 0}
+.kpi{background:var(--paper-2);padding:15px 16px 13px}
+.kpi b{display:block;font:600 29px/1.15 var(--serif);letter-spacing:-.02em}
+.kpi span{display:block;margin-top:6px;font:10px/1.5 var(--mono);letter-spacing:.07em;color:var(--muted)}
+
+/* ── notes ── */
+.note{margin:22px 0;padding:15px 18px;border-left:3px solid var(--teal);background:rgba(15,107,96,.055);font-size:14.5px;line-height:1.8}
+.note.warn{border-left-color:var(--rust);background:rgba(176,67,31,.055)}
+.note.gold{border-left-color:var(--gold);background:rgba(154,116,32,.06)}
+.note .label{display:block;margin-bottom:6px;font:10px/1.5 var(--mono);letter-spacing:.12em;color:var(--teal);text-transform:uppercase}
+.note.warn .label{color:var(--rust)}
+.note.gold .label{color:var(--gold)}
+.note p:last-child{margin-bottom:0}
+
+.pull{margin:34px 0;padding:2px 0 2px 22px;border-left:2px solid var(--gold);font:500 23px/1.65 var(--serif)}
+.pull small{display:block;margin-top:9px;font:10.5px/1.6 var(--mono);color:var(--muted);letter-spacing:.05em}
+
+/* ── figures ── */
+.fig{margin:30px 0 34px;padding:14px 14px 8px;background:var(--paper-2);border:1px solid var(--rule);box-shadow:var(--shadow);overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto}
+.fig figcaption{margin-top:9px;padding-top:8px;border-top:1px solid var(--rule-soft);font:11px/1.75 var(--mono);color:var(--muted)}
+.fig .fno{color:var(--rust);margin-right:8px}
+
+/* ── tables ── */
+.tw{margin:22px 0;border:1px solid var(--rule);background:var(--paper-2);overflow-x:auto}
+table{width:100%;min-width:560px;border-collapse:collapse;font-size:13.3px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule-soft)}
+th{background:#f1ebdf;border-bottom:1px solid var(--rule);font:10px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
+td.mono{font-family:var(--mono);font-size:12px}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(0,0,0,.022)}
+.tnote{margin:-12px 0 24px;font:10.5px/1.7 var(--mono);color:var(--muted)}
+
+/* ── tags ── */
+.tag{display:inline-block;margin:0 4px 6px 0;padding:3px 6px;border:1px solid var(--rule);font:9.5px/1.1 var(--mono);letter-spacing:.06em;color:var(--muted);white-space:nowrap;vertical-align:2px}
+.tag.real{color:#0d5b52;border-color:rgba(15,107,96,.38);background:rgba(15,107,96,.07)}
+.tag.model{color:#24507a;border-color:rgba(42,90,134,.35);background:rgba(42,90,134,.07)}
+.tag.stub{color:#8a5a12;border-color:rgba(154,116,32,.38);background:rgba(154,116,32,.08)}
+.tag.synth{color:#7a3a1a;border-color:rgba(176,67,31,.32);background:rgba(176,67,31,.07)}
+
+/* ── bars ── */
+.bars{margin:24px 0;padding:18px 18px 14px;background:var(--paper-2);border:1px solid var(--rule)}
+.barrow{display:grid;grid-template-columns:148px 1fr 92px;gap:12px;align-items:center;margin:8px 0}
+.barrow .lab{font:11.5px/1.4 var(--mono);color:var(--ink-2)}
+.bartrack{height:12px;background:#e9e1d2;overflow:hidden}
+.barfill{height:100%;background:var(--rust)}
+.barfill.new{background:var(--teal)}
+.barfill.blue{background:var(--blue)}
+.barfill.gold{background:var(--gold)}
+.barrow .val{font:11.5px var(--mono);text-align:right;color:var(--ink-2);white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font:10.5px var(--mono);color:var(--muted)}
+.legend i{display:inline-block;width:9px;height:9px;margin-right:6px;vertical-align:-1px}
+
+/* ── code / logs ── */
+pre{margin:18px 0;padding:15px 18px;overflow:auto;background:#16171a;color:#e7e0d2;border:1px solid #26282c;font:12.3px/1.78 var(--mono);tab-size:2}
+pre .c{color:#8b907e}
+pre .k{color:#e0a86a}
+pre .s{color:#a9c9a5}
+pre .n{color:#d7a9a1}
+code{font-family:var(--mono);font-size:.92em;background:rgba(0,0,0,.05);padding:1px 4px;border-radius:1px}
+pre code{background:none;padding:0}
+details.log{margin:20px 0;border:1px solid #2a2c30;background:#16171a}
+details.log summary{cursor:pointer;list-style:none;padding:11px 16px;font:11px/1.6 var(--mono);letter-spacing:.05em;color:#c9c2b3}
+details.log summary::-webkit-details-marker{display:none}
+details.log summary::before{content:"▸ ";color:var(--rust)}
+details.log[open] summary::before{content:"▾ "}
+details.log pre{margin:0;border:0;border-top:1px solid #2a2c30}
+details.log .meta{display:block;color:#7f8476;font-size:10px;margin-top:2px}
+
+/* ── decision ── */
+.decision{display:grid;grid-template-columns:1.05fr 1.15fr 1fr;margin:24px 0;background:var(--paper-2);border:1px solid var(--rule)}
+.decision>div{padding:16px 18px;border-right:1px solid var(--rule-soft)}
+.decision>div:last-child{border-right:0}
+.decision h6{margin:0 0 7px;font:10px/1.5 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.decision p{margin:0;font-size:13.4px;line-height:1.78}
+
+/* ── steps ── */
+.steps{margin:26px 0;counter-reset:s}
+.step{position:relative;padding:13px 0 13px 56px;border-bottom:1px dashed var(--rule-soft)}
+.step::before{position:absolute;left:0;top:15px;counter-increment:s;content:counter(s,decimal-leading-zero);font:600 12.5px var(--mono);color:var(--rust)}
+.step h5{margin:0 0 4px;font:600 15.5px/1.5 var(--sans)}
+.step p{margin:0;font-size:13.6px;line-height:1.78;color:var(--ink-2)}
+
+/* ── timeline ── */
+.tl{margin:24px 0 8px;padding-left:22px;border-left:1px solid var(--rule)}
+.tl .item{position:relative;padding-bottom:18px}
+.tl .item::before{content:"";position:absolute;left:-26px;top:8px;width:7px;height:7px;background:var(--paper);border:1.5px solid var(--rust)}
+.tl .date{font:10.5px var(--mono);letter-spacing:.05em;color:var(--rust)}
+.tl .what{font-size:14px;line-height:1.7}
+
+/* ── formula ── */
+.formula{margin:16px 0;padding:8px 0;text-align:center;font:italic 17px/1.8 var(--serif);color:var(--ink)}
+.formula span{font-style:normal;font-family:var(--mono);font-size:13px;color:var(--muted)}
+
+/* ── src ── */
+.src{margin-top:18px;padding-top:11px;border-top:1px dotted var(--rule);font:10.5px/1.75 var(--mono);color:var(--muted)}
+.src b{color:var(--ink-2);font-weight:600}
+
+/* ── deep / skim ── */
+body.skim .deep{display:none!important}
+body.skim .skim-note{display:block}
+.skim-note{display:none;margin:16px 0;padding:10px 14px;border:1px dashed var(--rule);font:11px/1.7 var(--mono);color:var(--muted)}
+
+/* ── footer ── */
+footer{margin-top:0;padding:48px 0 74px;background:#17181b;color:#cfc7b8}
+footer .wrap{max-width:1000px;display:grid;grid-template-columns:1.15fr .85fr;gap:34px}
+footer h4{margin:0 0 10px;font:600 14px/1.5 var(--sans);color:#f0e9db;letter-spacing:.02em}
+footer p{font-size:12.8px;line-height:1.85;color:#a9a394}
+footer .fmeta{margin-top:22px;font:10px/1.8 var(--mono);color:#77746a;letter-spacing:.04em}
+footer a{color:#c9b98f;border-bottom-color:rgba(201,185,143,.35)}
+footer ul{margin:0;padding-left:0;list-style:none;font:11.5px/1.9 var(--mono);color:#a9a394}
+footer ul li{border-bottom:1px solid rgba(255,255,255,.06);padding:4px 0}
+
+/* ── svg helpers ── */
+svg text{font-family:var(--sans)}
+.s-lbl{font:12px var(--sans);fill:var(--ink-2)}
+.s-lbl-s{font:10.5px var(--sans);fill:var(--muted)}
+.s-mono{font:10px var(--mono);fill:var(--muted);letter-spacing:.03em}
+.s-ttl{font:600 12.5px var(--sans);fill:var(--ink)}
+.s-ttl-s{font:600 11px var(--sans);fill:var(--ink)}
+.s-box{fill:var(--paper-2);stroke:var(--rule);stroke-width:1}
+.s-box-a{fill:rgba(176,67,31,.06);stroke:rgba(176,67,31,.45);stroke-width:1}
+.s-box-t{fill:rgba(15,107,96,.06);stroke:rgba(15,107,96,.42);stroke-width:1}
+.s-box-b{fill:rgba(42,90,134,.06);stroke:rgba(42,90,134,.4);stroke-width:1}
+.s-line{stroke:var(--ink-2);stroke-width:1.15;fill:none}
+.s-line-soft{stroke:var(--rule);stroke-width:1.1;fill:none}
+.s-dash{stroke:var(--rust);stroke-width:1.3;fill:none;stroke-dasharray:4 4}
+.s-dash-t{stroke:var(--teal);stroke-width:1.3;fill:none;stroke-dasharray:4 4}
+.s-node{fill:var(--paper-2);stroke:var(--ink-2);stroke-width:1.2}
+.s-node-a{fill:rgba(176,67,31,.88);stroke:var(--rust);stroke-width:1.2}
+.s-node-t{fill:rgba(15,107,96,.9);stroke:var(--teal);stroke-width:1.2}
+
+/* ── responsive ── */
+@media(max-width:1179px){
+  .rail{display:none}
+  .shell{margin-left:0}
+  .topnav{
+    display:block;position:sticky;top:0;z-index:50;
+    background:rgba(247,243,235,.96);backdrop-filter:blur(9px);
+    border-bottom:1px solid var(--rule-soft);
+  }
+  .topnav .scroll{display:flex;gap:3px;overflow-x:auto;padding:9px 16px;scrollbar-width:none}
+  .topnav .scroll::-webkit-scrollbar{display:none}
+  .topnav a{flex:0 0 auto;padding:6px 9px;border:1px solid var(--rule);font:10.5px/1.2 var(--mono);color:var(--ink-2);white-space:nowrap}
+  .topnav a.active{border-color:var(--rust);color:var(--rust);background:rgba(176,67,31,.06)}
+  .chapter{scroll-margin-top:54px}
+}
+@media(max-width:900px){
+  .hero{padding-top:56px}
+  .hero-grid{grid-template-columns:1fr}
+  .hero-art{max-width:410px;margin:6px auto 0}
+  .wrap{padding:0 34px}
+  .g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:620px){
+  body{font-size:16px;line-height:1.85}
+  .wrap{padding:0 20px}
+  .hero h1{font-size:clamp(34px,10vw,48px)}
+  .meta{grid-template-columns:1fr;gap:12px}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .g2,.g3,.g4{grid-template-columns:1fr}
+  .decision{grid-template-columns:1fr}
+  .decision>div{border-right:0;border-bottom:1px solid var(--rule-soft)}
+  .barrow{grid-template-columns:1fr 76px;grid-template-areas:"lab val" "track track"}
+  .barrow .lab{grid-area:lab}
+  .barrow .val{grid-area:val}
+  .bartrack{grid-area:track}
+  .fig svg{min-width:680px}
+  footer .wrap{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{transition:none!important;animation:none!important}
+}
+@media print{
+  body{background:#fff;font-size:11pt}
+  body::before,#progress,.rail,.topnav,.scrollcue{display:none}
+  .shell{margin-left:0}
+  .wrap{max-width:none;padding:0}
+  .chapter{page-break-before:always;border-bottom:0}
+  .fig,.card,.bars,.note{break-inside:avoid}
+  .tw,.tw table{break-inside:auto}
+  tr{break-inside:avoid}
+  thead{display:table-header-group}
+  h3,h4{break-after:avoid}
+  footer{display:none}
+  body.skim .deep{display:block!important}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3d3a34"/></marker>
+<marker id="arrow-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b0431f"/></marker>
+<marker id="arrow-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f6b60"/></marker>
+</defs></svg>
+
+<div id="progress" role="progressbar" aria-label="阅读进度"><span></span></div>
+
+<aside class="rail">
+  <div class="brand">Technical Dossier · GR-06<strong>领域 GraphRAG<br>设计演进手记</strong></div>
+  <nav id="railNav" aria-label="章节导航">
+    <a href="#c0"><span class="n">00</span><span>起点：一条能跑的链路</span></a>
+    <a href="#c1"><span class="n">01</span><span>OCR：把纸面救出来</span></a>
+    <a href="#c2"><span class="n">02</span><span>切分：模型看到什么</span></a>
+    <a href="#c3"><span class="n">03</span><span>抽取：从词表到事实</span></a>
+    <a href="#c4"><span class="n">04</span><span>建图：主键与事务</span></a>
+    <a href="#c5"><span class="n">05</span><span>召回：20 道题的考试</span></a>
+    <a href="#c6"><span class="n">06</span><span>消歧：不合并的艺术</span></a>
+    <a href="#c7"><span class="n">07</span><span>服务化：20 人同时提问</span></a>
+    <a href="#c8"><span class="n">08</span><span>第一轮验收：46 → 73</span></a>
+    <a href="#c9"><span class="n">09</span><span>补全：把半步走完</span></a>
+    <a href="#c10"><span class="n">10</span><span>附录：台账与复现</span></a>
+  </nav>
+  <div class="tools">
+    <button class="switch" id="skimBtn" aria-pressed="false">速览模式（隐藏原理细节）</button>
+    <div class="hint">默认是完整版。速览会收起代码、长日志与原理推导，只留主线与实验结论。</div>
+    <div class="hint">Evidence tags：<br><span class="tag real">真实依赖</span><span class="tag model">本地模型</span><span class="tag stub">桩</span><span class="tag synth">合成语料</span></div>
+  </div>
+</aside>
+
+<nav class="topnav" aria-label="章节导航（移动端）">
+  <div class="scroll">
+    <a href="#c0">00 起点</a><a href="#c1">01 OCR</a><a href="#c2">02 切分</a><a href="#c3">03 抽取</a><a href="#c4">04 建图</a><a href="#c5">05 召回</a><a href="#c6">06 消歧</a><a href="#c7">07 服务化</a><a href="#c8">08 验收</a><a href="#c9">09 补全</a><a href="#c10">10 附录</a>
+  </div>
+</nav>
+
+<div class="shell">
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="stamp">技术档案 · 2026-11-26 初版 / 11-27 补全</div>
+        <h1>从一份扫描件，<br>到一条<em>可溯源</em>的证据链</h1>
+        <p class="dek">这不是一份技术选型清单，而是一条走过弯路的链路：纸面怎么变成文本，文本怎么被切开，事实怎么被抽出来，图怎么被建起来，答案又怎么被找回来。每一次改动背后，都有一个具体的失败案例。</p>
+        <div class="meta">
+          <dl><dt>Project</dt><dd>领域 GraphRAG · 测井 / 石油工程</dd></dl>
+          <dl><dt>Period</dt><dd>2026.05 — 2026.11</dd></dl>
+          <dl><dt>Scale</dt><dd>6 个模块 · 85 项回归 · 100 题基准</dd></dl>
+          <dl><dt>Benchmark</dt><dd>100 题 / 140 次查询 · 真实 Reranker</dd></dl>
+        </div>
+        <div class="scrollcue">往下读：先看它最初的样子</div>
+      </div>
+      <figure class="hero-art" aria-hidden="true">
+        <svg viewBox="0 0 520 470">
+          <g transform="rotate(5 120 210)" opacity=".45">
+            <rect x="56" y="96" width="150" height="200" fill="#fbf8f1" stroke="#3d3a34" stroke-width="1"/>
+            <line x1="72" y1="124" x2="186" y2="124" stroke="#cfc6b5"/>
+            <line x1="72" y1="142" x2="170" y2="142" stroke="#cfc6b5"/>
+            <line x1="72" y1="160" x2="180" y2="160" stroke="#cfc6b5"/>
+          </g>
+          <g transform="rotate(-6 120 210)">
+            <rect x="46" y="92" width="150" height="200" fill="#fffdf7" stroke="#2a2823" stroke-width="1.3"/>
+            <line x1="64" y1="120" x2="178" y2="120" stroke="#c9c1b0"/>
+            <line x1="64" y1="138" x2="162" y2="138" stroke="#c9c1b0"/>
+            <line x1="64" y1="156" x2="174" y2="156" stroke="#c9c1b0"/>
+            <line x1="64" y1="174" x2="150" y2="174" stroke="#c9c1b0"/>
+            <rect x="64" y="196" width="116" height="52" fill="none" stroke="#b0431f" stroke-dasharray="3 3" opacity=".55"/>
+            <text x="64" y="228" class="s-mono" fill="#b0431f">无文本层</text>
+          </g>
+          <text x="64" y="330" class="s-mono">PDF / 扫描件</text>
+          <path d="M206 196 C 250 196, 262 196, 302 196" stroke="#b0431f" stroke-width="2" stroke-dasharray="1 7" stroke-linecap="round" fill="none"/>
+          <text x="210" y="180" class="s-mono">300 dpi</text>
+          <g stroke="#3d3a34" stroke-width="1.2" fill="none">
+            <line x1="360" y1="120" x2="448" y2="168"/>
+            <line x1="360" y1="120" x2="372" y2="232"/>
+            <line x1="448" y1="168" x2="462" y2="286"/>
+            <line x1="372" y1="232" x2="462" y2="286"/>
+            <line x1="372" y1="232" x2="396" y2="360"/>
+            <line x1="462" y1="286" x2="396" y2="360"/>
+          </g>
+          <circle cx="360" cy="120" r="17" fill="#fffdf7" stroke="#2a2823"/>
+          <circle cx="448" cy="168" r="14" fill="#fffdf7" stroke="#2a2823"/>
+          <circle cx="372" cy="232" r="20" fill="#b0431f" opacity=".9"/>
+          <circle cx="462" cy="286" r="16" fill="#fffdf7" stroke="#2a2823"/>
+          <circle cx="396" cy="360" r="13" fill="#fffdf7" stroke="#2a2823"/>
+          <text x="330" y="88" class="s-mono">实体</text>
+          <text x="372" y="237" text-anchor="middle" class="s-mono" fill="#fffdf7">证据</text>
+          <rect x="286" y="398" width="206" height="48" fill="#fffdf7" stroke="#2a2823"/>
+          <text x="300" y="418" class="s-mono">依据原文 [c_3f2a]</text>
+          <text x="300" y="436" class="s-mono" fill="#6f685c">答案必须能回到这里</text>
+        </svg>
+      </figure>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<!-- ══════════════════════════ 00 ══════════════════════════ -->
+<section class="chapter" id="c0">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">00</div>
+      <div>
+        <div class="ch-kicker">The starting point · 能跑不等于可用</div>
+        <h2 class="ch-title">起点：一条能跑的链路，和四道裂缝</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">这套系统最初的样子，用一句话就能说完：把文档按段落切块，让大模型抽实体和三元组，写进 Neo4j；提问时先用实体向量找入口，沿关系走两跳，重排路径，再让模型看着路径回答。</p>
+
+    <p>它确实能跑。用 <code>examples/工程知识示例.md</code>（487 字节）做端到端验证：入库 3.907 秒，1 个块、8 个实体、2 条关系，图谱 9 个节点、10 条边；三条查询分别 1.623 / 0.050 / 0.057 秒，引用 ID 全部可核对。<a href="#c10">附录</a>里保留了这次基线。</p>
+
+    <p>但示例文档不会暴露问题，真实文档会。把一份扫描版《阀门设计与选用基础》和一份 50 页测井报告放进去，四道裂缝几乎同时出现——它们分别落在链路的四个不同位置，却互相放大。</p>
+
+    <div class="grid g4">
+      <div class="card">
+        <div class="num">CRACK 01</div>
+        <h5>扫描件进不来</h5>
+        <p>PDF OCR 只是一个独立脚本，不在入库链路里；扫描页没有文本层，直接读出来是空白。纸上的字，第一步就丢了。</p>
+      </div>
+      <div class="card">
+        <div class="num">CRACK 02</div>
+        <h5>一个块塞进四个小节</h5>
+        <p>按字符比例估 token、按双换行切块。一次抽取覆盖 1.3.5 / 1.4.1 / 1.4.2.1 / 1.4.2.2 加两张表，模型交回 <em>49 个实体、50 条关系</em>。</p>
+      </div>
+      <div class="card">
+        <div class="num">CRACK 03</div>
+        <h5>名字成了主键</h5>
+        <p>图谱用 <code>(name, graph)</code> 做唯一约束。两个“砂岩”（岩性 / 储层类型）会互相覆盖；同名的“调节阀类”也只能活下来一个。</p>
+      </div>
+      <div class="card">
+        <div class="num">CRACK 04</div>
+        <h5>召回只有一条腿</h5>
+        <p>实体向量 + 固定 2-hop，关键词回退用 <code>query.split()[0]</code>。20 题真实基准，Recall@10 只有 <em>0.75</em>，表格、数值、缩写题大量漏召。</p>
+      </div>
+    </div>
+
+    <p>这四道裂缝并不独立：OCR 丢字 → 切分拿不到结构 → 大块让抽取退化成“抄名词” → 名字主键把同名实体压扁 → 召回只剩实体一条腿。任何单点修补都会被下游放大。于是当时的判断不是“再调几个参数”，而是：<mark>不推倒重写，做一次架构演进式的局部重构</mark>。</p>
+
+    <div class="note gold">
+      <span class="label">为什么不是推倒重写</span>
+      <p>原系统有三样东西是对的，后来一直保留：<strong>领域知识外置</strong>（<code>domain_config/*.yaml</code> 管术语、实体类型、关系类型）、<strong>Schema 约束抽取</strong>（Pydantic 校验）、<strong>原子工具而非 Text-to-Cypher</strong>（Cypher 模板写死在 Python 函数里，Agent 只传参数）。这三样是演进的地基；要换的是它们之间的连接方式。</p>
+    </div>
+
+    <h3>六次改造，冻结四条契约</h3>
+
+    <p>六个模块不是六次“功能开发”，而是六次“把裂缝补上并留下证据”。动手之前先冻结跨模块契约，否则并行改造一定会互相踩踏：</p>
+
+    <div class="grid g2">
+      <div class="card">
+        <div class="num">CONTRACT 01</div>
+        <h5>Manifest 2.0 与阶段状态机</h5>
+        <p>每次入库有一份唯一事实摘要：输入指纹、配置指纹、领域指纹、prompt 版本、embedding 模型、skip_resolution。任一变化，阻断旧进度续跑，而不是“接着跑”。</p>
+      </div>
+      <div class="card">
+        <div class="num">CONTRACT 02</div>
+        <h5>稳定标识与证据溯源</h5>
+        <p>Entity / Chunk / Fact 都有内容寻址的 ID；Relation 用 <code>(source_entity_id, type, target_entity_id)</code> 作为复合身份。禁止用名字做关系与向量更新的匹配键；每个事实必须能回到 chunk，再由 chunk 锚定字符偏移。</p>
+      </div>
+      <div class="card">
+        <div class="num">CONTRACT 03</div>
+        <h5>统一错误码</h5>
+        <p><code>CONFIG_ERROR</code>、<code>OCR_FAILED</code>、<code>LLM_RATE_LIMIT</code>、<code>CONFLICT_VERSION_MISMATCH</code>、<code>INDEX_DIMENSION_MISMATCH</code>……每个码绑定 HTTP 状态、CLI 退出码、是否可重试。</p>
+      </div>
+      <div class="card">
+        <div class="num">CONTRACT 04</div>
+        <h5>只读查询与失败关闭</h5>
+        <p>查询路径绝不写库；索引不在线、维度不匹配、召回为空、引用缺失，一律返回明确的拒答或错误，不调用 LLM“自由发挥”。</p>
+      </div>
+    </div>
+
+    <h3>暗线：模块 1 没有算法，只有“别把服务配挂”</h3>
+
+    <p>六个模块里，模块 1 最不像“功能”：它只做配置、错误码、LLM 治理。但它必须先做，因为后面五个模块都会在启动时读配置、在失败时抛错误码。归档里记了一个很具体的场景：同事把 <code>embedding.device</code> 从 <code>cpu</code> 改成 <code>cuda</code>，本机却是 CPU-only 的 PyTorch；配置加载顺利通过，直到跑完几十次付费 LLM 抽取、进入本地向量化时才炸出 <code>AssertionError: Torch not compiled with CUDA enabled</code>——钱花了，进度也白跑。</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">FIX 01</div><h5>启动期就校验</h5><p>配置改成严格 Schema：字段类型、取值、路径存在性、CUDA 可用性都在启动时检查。配错 <code>device: cuda</code> 直接抛 <code>CONFIG_ERROR</code>（HTTP 400 / exit 2），一分钱 LLM 费都不花。</p></div>
+      <div class="card"><div class="num">FIX 02</div><h5>配置指纹进 Manifest</h5><p><code>config_hash</code> 是稳定 SHA-256，不受密钥轮换影响；它写进入库指纹，配置一变，旧进度就不能续跑。<code>effective_config(redact=True)</code> 把密钥脱敏成 <code>***</code>。</p></div>
+      <div class="card"><div class="num">FIX 03</div><h5>LLM 失败要分类</h5><p><code>LLM_RATE_LIMIT</code>（429）与 <code>LLM_TIMEOUT</code>（503）可重试；<code>LLM_SCHEMA_ERROR</code>（502）不可重试。空输出是合法结果，不是错误——噪声块就该返回空。</p></div>
+    </div>
+
+    <p>这层没有算法，但它决定了“失败发生时，系统说的是人话还是天书”。模块 1 归档时的全量回归是 46 项、20.264 秒，<code>config_hash=c410fb6c9dd7</code>；它是后面 27 项新增用例的地基。</p>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1080 470" role="img" aria-label="系统总览：离线入库与在线检索两条链路">
+        <text x="24" y="30" class="s-mono">FIG. 00 — 一条文本的旅程：左边写进去，右边读出来</text>
+
+        <text x="24" y="68" class="s-ttl-s">离线 · 一次入库</text>
+        <text x="196" y="68" class="s-mono">可断点续跑 · 可回滚 · 可审计</text>
+        <line x1="24" y1="78" x2="1056" y2="78" class="s-line-soft"/>
+
+        <g>
+          <rect x="26" y="92" width="168" height="76" class="s-box-a"/>
+          <text x="42" y="120" class="s-ttl">PDF / 扫描件</text>
+          <text x="42" y="142" class="s-lbl-s">逐页 OCR · 300 dpi</text>
+          <text x="42" y="158" class="s-mono">text + page.png</text>
+
+          <rect x="224" y="92" width="168" height="76" class="s-box"/>
+          <text x="240" y="120" class="s-ttl">Chunk · 父 / 子</text>
+          <text x="240" y="142" class="s-lbl-s">真实 tokenizer · 面包屑</text>
+          <text x="240" y="158" class="s-mono">parent 1500 / child 100</text>
+
+          <rect x="422" y="92" width="168" height="76" class="s-box"/>
+          <text x="438" y="120" class="s-ttl">抽取</text>
+          <text x="438" y="142" class="s-lbl-s">HyperFact + EDC</text>
+          <text x="438" y="158" class="s-mono">facts + qualifiers</text>
+
+          <rect x="620" y="92" width="168" height="76" class="s-box"/>
+          <text x="636" y="120" class="s-ttl">Neo4j 超图</text>
+          <text x="636" y="142" class="s-lbl-s">Entity / Chunk / Fact</text>
+          <text x="636" y="158" class="s-mono">entity_id 主键</text>
+
+          <rect x="818" y="92" width="168" height="76" class="s-box-t"/>
+          <text x="834" y="120" class="s-ttl">同义边</text>
+          <text x="834" y="142" class="s-lbl-s">SYNONYM_OF · 可回滚</text>
+          <text x="834" y="158" class="s-mono">dict / vector / LLM</text>
+        </g>
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="194" y1="130" x2="218" y2="130"/>
+          <line x1="392" y1="130" x2="416" y2="130"/>
+          <line x1="590" y1="130" x2="614" y2="130"/>
+          <line x1="788" y1="130" x2="812" y2="130"/>
+        </g>
+
+        <line x1="24" y1="222" x2="1056" y2="222" stroke="#d9d1c2" stroke-dasharray="2 6"/>
+        <text x="24" y="258" class="s-ttl-s">在线 · 每次提问</text>
+        <text x="176" y="258" class="s-mono">严格只读 · 无写库副作用</text>
+        <line x1="24" y1="268" x2="1056" y2="268" class="s-line-soft"/>
+
+        <g>
+          <rect x="24" y="284" width="128" height="74" class="s-box"/>
+          <text x="36" y="309" class="s-ttl-s">问题</text>
+          <text x="36" y="327" class="s-lbl-s">改写 / 意图</text>
+          <text x="36" y="343" class="s-mono">local / global</text>
+
+          <rect x="172" y="284" width="128" height="74" class="s-box"/>
+          <text x="184" y="309" class="s-ttl-s">双路召回</text>
+          <text x="184" y="327" class="s-lbl-s">Chunk + Fact</text>
+          <text x="184" y="343" class="s-mono">dense + BM25</text>
+
+          <rect x="320" y="284" width="128" height="74" class="s-box"/>
+          <text x="332" y="309" class="s-ttl-s">融合</text>
+          <text x="332" y="327" class="s-lbl-s">RRF · k=60</text>
+          <text x="332" y="343" class="s-mono">rank-based</text>
+
+          <rect x="468" y="284" width="128" height="74" class="s-box"/>
+          <text x="480" y="309" class="s-ttl-s">识别记忆</text>
+          <text x="480" y="327" class="s-lbl-s">剔除伪相关 Fact</text>
+          <text x="480" y="343" class="s-mono">双阈值门禁</text>
+
+          <rect x="616" y="284" width="128" height="74" class="s-box-t"/>
+          <text x="628" y="309" class="s-ttl-s">PPR 扩散</text>
+          <text x="628" y="327" class="s-lbl-s">多跳 · 稀疏矩阵</text>
+          <text x="628" y="343" class="s-mono">α=0.55 / &lt;15ms</text>
+
+          <rect x="764" y="284" width="128" height="74" class="s-box"/>
+          <text x="776" y="309" class="s-ttl-s">父块 + 重排</text>
+          <text x="776" y="327" class="s-lbl-s">Small-to-Big</text>
+          <text x="776" y="343" class="s-mono">cross-encoder</text>
+
+          <rect x="912" y="284" width="132" height="74" class="s-box-a"/>
+          <text x="924" y="309" class="s-ttl-s">答案</text>
+          <text x="924" y="327" class="s-lbl-s">段落级引用校验</text>
+          <text x="924" y="343" class="s-mono">无引用 = 拒答</text>
+        </g>
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="152" y1="321" x2="166" y2="321"/>
+          <line x1="300" y1="321" x2="314" y2="321"/>
+          <line x1="448" y1="321" x2="462" y2="321"/>
+          <line x1="596" y1="321" x2="610" y2="321"/>
+          <line x1="744" y1="321" x2="758" y2="321"/>
+          <line x1="892" y1="321" x2="906" y2="321"/>
+        </g>
+
+        <rect x="24" y="398" width="1032" height="42" fill="rgba(0,0,0,.025)" stroke="#e8e1d3"/>
+        <text x="40" y="423" class="s-mono">索引层：Entity / Chunk / Fact 三层向量索引 + 中文 BM25 快照 + 图拓扑快照（写操作递增版本号，读侧零脏读）</text>
+      </svg>
+      <figcaption><span class="fno">FIG.00</span>系统总览。离线链路只关心“可重复地写进去”，在线链路只关心“可验证地读出来”；两条链路共享 Neo4j 与三层索引，但查询路径没有任何写操作。</figcaption>
+    </figure>
+
+    <div class="kpis">
+      <div class="kpi"><b>0.9739</b><span>100 题 Recall@10 · 140 次查询</span></div>
+      <div class="kpi"><b>20 / 20</b><span>20 次强杀 · 图哈希一致</span></div>
+      <div class="kpi"><b>2433.5 ms</b><span>真实 Reranker · SLO 2500 ms</span></div>
+      <div class="kpi"><b>85</b><span>全量回归 · 0 失败 / 0 跳过</span></div>
+    </div>
+
+    <h3>一条能对得上日志的时间线</h3>
+
+    <div class="tl">
+      <div class="item"><div class="date">2026-05-31</div><div class="what">第一版入库跑通。首个块日志 2.7 KB：一块砂岩文本、8 个实体、2 条关系——示例能过。</div></div>
+      <div class="item"><div class="date">2026-06-02</div><div class="what">《阀门设计与选用基础》整本入库。日志出现“目录块”：一个 chunk 覆盖 4 个小节 + 2 张参数表，输出 49 实体 / 50 关系；图片区域以 <code>&lt;!-- IMAGE ANALYSIS --&gt;</code> + OCR 文本并入正文。</div></div>
+      <div class="item"><div class="date">2026-11-18</div><div class="what">代码与文档归档。示例文档端到端 3.907 秒，384 维索引 ONLINE，引用可核对；但已知限制仍写在 README：多轮只是简单替换、消歧合并禁用、PDF 不在 Web 链路。</div></div>
+      <div class="item"><div class="date">2026-11-26 08:55 — 09:44</div><div class="what">真实 LLM 端到端复验：入库 13.144 秒，1 块 / 15 实体 / 12 关系，16 节点 / 27 条出边；3 条真实问答 4.282 / 1.608 / 1.381 秒，引用全部已知。</div></div>
+      <div class="item"><div class="date">2026-11-26 17:08 — 20:53</div><div class="what">第一轮六个模块归档完成：46 → 52 → 59 → 66 → 70 → 73 项回归；Gate B 20 并发 P95 = 685.1 ms（降级 Reranker 路径），<code>pipeline_inits=1</code>，错误率 0。</div></div>
+      <div class="item"><div class="date">2026-11-27 · 补全批次</div><div class="what">P1 六项 + G 十七项销账：85 项单测全绿；100 题 / 140 次查询 Recall@10 0.9739；20 并发接真实 <code>bge-reranker-base</code> 后 P95 2433.5 ms；20 次子进程强杀图哈希一致；2 页真 Tesseract OCR 2.154 秒；三套版本化索引在线。</div></div>
+    </div>
+
+    <div class="note">
+      <span class="label">证据怎么读</span>
+      <p>后文每个实验都带标签：<span class="tag real">真实依赖</span> 表示真实 Neo4j / 真实进程；<span class="tag model">本地模型</span> 表示真实 sentence-transformers 权重；<span class="tag stub">桩</span> 表示用 mock 替身验证逻辑；<span class="tag synth">合成语料</span> 表示测试文本是构造的。这个区分很重要——能通过单元测试，不等于在真实语料上有同样的精度。</p>
+    </div>
+
+    <div class="note warn deep">
+      <span class="label">先修哪里，不修哪里</span>
+      <p>这次重构刻意没有做三件事：不做 Text-to-Cypher（继续用参数化模板）；不做物理实体合并（改成可逆同义边）；不做“LLM 自维护术语表”（新词只进 <code>candidate_terms.json</code> 待审池）。这三个方案在旧代码里都出现过，后来都被证明会把错误不可逆地写进图谱。</p>
+    </div>
+
+    <div class="src"><b>来源</b> README.md · docs/架构审查与优化验收方案.md（1.3 / 附录 A） · log/runtime/*.log · tests/run_e2e_acceptance.py</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 01 ══════════════════════════ -->
+<section class="chapter" id="c1">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">01</div>
+      <div>
+        <div class="ch-kicker">OCR · 纸面是第一道数据源</div>
+        <h2 class="ch-title">OCR：先把纸面上的字救出来</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">在所有算法问题之前，有一个更土、也更致命的问题：扫描版 PDF 没有文本层。PyMuPDF 直接读，得到的不是字，是空白。OCR 不是“锦上添花的预处理”，它是这条链路唯一的数据入口。</p>
+
+    <p>第一版 OCR 脚本非常直白：打开 PDF，逐页渲染成图片，丢给 Tesseract，把识别结果写进 <code>text/page_XXXX.txt</code>。它确实把《阀门设计与选用基础》里的字搬进了文本：公称通径 DN、公称压力 PN、表 1-1 / 表 1-2 的数字，都以逐行文本出现。到这里，它“能用”了。</p>
+
+    <p>但“能用”和“能入库”是两件事。真正把它丢进批处理之后，暴露的是四个工程问题，而不是识别率问题：</p>
+
+    <div class="grid g2">
+      <div class="card">
+        <div class="num">BUG 01</div>
+        <h5>异常退出，PDF 句柄不关</h5>
+        <p>OCR 超时抛异常时，<code>fitz</code> 的文档对象没有关闭。Windows 上文件被进程锁住，删不掉、换不了、下一轮跑不了。这个 bug 不体现在识别结果里，只体现在“文件被占用”。</p>
+      </div>
+      <div class="card">
+        <div class="num">BUG 02</div>
+        <h5>超时只报 RuntimeError</h5>
+        <p>某一页 OCR 卡住，上层收到的是一句普通运行时错误：不知道是超时、是语言包缺失、还是 PDF 损坏，也不知道能不能重试。</p>
+      </div>
+      <div class="card">
+        <div class="num">BUG 03</div>
+        <h5>空白页被静默吞下</h5>
+        <p>有些页识别出来是空字符串，脚本照样写文件、照样往下走。空页不会进图（分块器会跳过空文本），但它也不会被报警——这一页的内容就这么静默消失，质量清单却没人看。</p>
+      </div>
+      <div class="card">
+        <div class="num">BUG 04</div>
+        <h5>大 PDF 一次性跑</h5>
+        <p>几百页的扫描件一次性渲染 + 识别，内存、临时文件、单进程耗时都会顶到上限；失败一次要从头再来。</p>
+      </div>
+    </div>
+
+    <p>所以这一章的改造目标不是“提高 OCR 准确率”，而是<strong>把 OCR 变成一个可观测、可恢复、可追责的工序</strong>。准确率是模型和扫描质量的事；工序质量是系统的事。</p>
+
+    <h3>把“页”当成最小生产单元</h3>
+
+    <p>改造后的脚本不再只输出一个拼接好的大文本，而是为每一页保留三件产物：页图、页文本、页字符数。最后再写一份 <code>output.json</code>，记录整份 PDF 的质量指标。页，成了可回查的最小单元。</p>
+
+    <div class="steps">
+      <div class="step">
+        <h5>逐页渲染，而不是整本转图</h5>
+        <p>用 PyMuPDF 的 <code>get_pixmap</code> 按 <code>scale = dpi / 72</code> 渲染。默认 300 dpi：A4 纸从 72 dpi 的 595×842 放大到约 2481×3508 像素，小字号和表格线才够清楚。DPI 被硬性限制在 72–600，低于 72 没有识别价值，高于 600 只会把时间和内存烧掉。</p>
+      </div>
+      <div class="step">
+        <h5>中英混合语言包</h5>
+        <p><code>--lang chi_sim+eng</code>。测井和阀门文档里，中文正文之间夹着 <code>API-16A</code>、<code>DN200</code>、<code>PN16</code>、<code>GB/T 1047—2019</code>；只装中文包会把字母和数字认成偏旁，只装英文包会丢掉整段中文。</p>
+      </div>
+      <div class="step">
+        <h5>页级超时与结构化错误</h5>
+        <p><code>pytesseract.image_to_string(..., timeout=120)</code>；超时或子进程失败时抛 <code>OCRError(error_code=OCR_FAILED, detail={"page": N})</code>，HTTP 映射 422，CLI 退出码 5。失败的是“第几页”，不是一个匿名的整本失败。</p>
+      </div>
+      <div class="step">
+        <h5>无论成败都释放句柄</h5>
+        <p>整个循环包在 <code>try ... finally</code> 里，<code>doc.close()</code> 必执行。这不是“优雅”，是 Windows 上的生存条件。</p>
+      </div>
+      <div class="step">
+        <h5>质量清单与原子落盘</h5>
+        <p><code>output.json</code> 记录 <code>total_pages</code>、<code>empty_pages</code>、<code>empty_page_rate</code>、<code>total_chars</code>；先写 <code>.tmp</code> 再 <code>replace</code>，避免中途被杀留下半个 JSON。</p>
+      </div>
+    </div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 440" role="img" aria-label="OCR 页级处理流程与质量清单">
+        <text x="34" y="28" class="s-mono">FIG. 01 — 一页纸的四件产物，以及失败时的出口</text>
+
+        <g transform="rotate(-4 100 120)">
+          <rect x="44" y="64" width="120" height="156" fill="#fffdf7" stroke="#3d3a34"/>
+          <line x1="58" y1="86" x2="148" y2="86" stroke="#cfc6b5"/>
+          <line x1="58" y1="102" x2="136" y2="102" stroke="#cfc6b5"/>
+          <line x1="58" y1="118" x2="144" y2="118" stroke="#cfc6b5"/>
+          <rect x="58" y="136" width="92" height="46" fill="none" stroke="#b0431f" stroke-dasharray="3 3"/>
+          <text x="62" y="164" class="s-mono" fill="#b0431f">无文本层</text>
+        </g>
+        <text x="44" y="244" class="s-mono">扫描页 · page N</text>
+
+        <line x1="180" y1="140" x2="236" y2="140" class="s-line" marker-end="url(#arrow)"/>
+
+        <rect x="240" y="92" width="182" height="86" class="s-box-b"/>
+        <text x="254" y="118" class="s-ttl">PyMuPDF 渲染</text>
+        <text x="254" y="140" class="s-lbl-s">scale = dpi / 72</text>
+        <text x="254" y="158" class="s-mono">300 dpi = 4.17×</text>
+        <text x="254" y="174" class="s-mono">A4 → 2481 × 3508 px</text>
+
+        <line x1="426" y1="140" x2="472" y2="140" class="s-line" marker-end="url(#arrow)"/>
+
+        <rect x="476" y="92" width="170" height="86" class="s-box-a"/>
+        <text x="490" y="118" class="s-ttl">Tesseract</text>
+        <text x="490" y="140" class="s-lbl-s">chi_sim + eng</text>
+        <text x="490" y="158" class="s-mono">timeout 120s / 页</text>
+        <text x="490" y="174" class="s-mono">失败 → OCR_FAILED</text>
+
+        <line x1="650" y1="140" x2="692" y2="140" class="s-line" marker-end="url(#arrow)"/>
+
+        <g>
+          <rect x="696" y="66" width="270" height="48" class="s-box"/>
+          <text x="710" y="84" class="s-ttl-s">text/page_0001.txt</text>
+          <text x="710" y="102" class="s-mono">正文 · 字符数</text>
+
+          <rect x="696" y="122" width="270" height="48" class="s-box"/>
+          <text x="710" y="140" class="s-ttl-s">images/page_0001.png</text>
+          <text x="710" y="158" class="s-mono">人工复核用页图</text>
+
+          <rect x="696" y="178" width="270" height="60" class="s-box-t"/>
+          <text x="710" y="196" class="s-ttl-s">output.json · quality</text>
+          <text x="710" y="214" class="s-mono">empty_pages / rate / total_chars</text>
+          <text x="710" y="230" class="s-mono">tmp → replace 原子写</text>
+        </g>
+
+        <rect x="240" y="262" width="730" height="1" fill="#e8e1d3"/>
+        <text x="240" y="292" class="s-mono">失败出口</text>
+        <rect x="240" y="304" width="330" height="56" class="s-box-a"/>
+        <text x="254" y="326" class="s-lbl">OCR timeout / process failure</text>
+        <text x="254" y="346" class="s-mono">OCRError(OCR_FAILED, detail={"page": N})</text>
+        <rect x="590" y="304" width="380" height="56" class="s-box-t"/>
+        <text x="604" y="326" class="s-lbl">无论成功或异常</text>
+        <text x="604" y="346" class="s-mono">finally: doc.close() → 解除 Windows 文件锁</text>
+
+        <text x="44" y="352" class="s-mono">超过 ~200 页</text>
+        <text x="44" y="370" class="s-mono">先拆分再 OCR</text>
+        <rect x="44" y="380" width="150" height="1" fill="#d9d1c2"/>
+        <text x="44" y="402" class="s-mono">pdf_to_200pages.py</text>
+      </svg>
+      <figcaption><span class="fno">FIG.01</span>页级 OCR 的生产结构。页图不是“缓存”，而是证据链的底片：文本出错时，人能回到原页核对；<code>empty_page_rate</code> 则是整份文档的质量警报。</figcaption>
+    </figure>
+
+    <h3>质量指标不是装饰，是门禁的原料</h3>
+
+    <p>改造后的 <code>output.json</code> 里有三个数字：总页数、空页数、空页率。它们不是给报表看的，而是给“要不要继续入库”看的：空页率高，通常意味着扫描质量差、页面几乎全图、PDF 加密，或者语言包选错了。继续往下走，只会把这些噪声变成 chunk、实体和事实。</p>
+
+    <div class="note warn">
+      <span class="label">现在的边界：记录，但还没拦截</span>
+      <p>代码目前会把 <code>empty_page_rate</code> 写进质量清单，但还没有在入库前设置硬阈值（例如空页率 > 30% 直接拒收）。这是下一步应该补的门禁：先把“可观测”做对，再把“可阻断”接上。</p>
+    </div>
+
+    <details class="log deep">
+      <summary>实验记录 · OCR 句柄与质量统计（单元测试，桩）<span class="meta">tests/test_module3_contracts.py :: test_ocr_closes_document_on_timeout_and_records_quality_stats</span></summary>
+      <pre><span class="c"># 用 FakeDoc + mock fitz.open / pytesseract.image_to_string 验证两件事：</span>
+<span class="c"># 1) ocr 超时抛出异常时，doc.close() 仍然被调用</span>
+<span class="c"># 2) 空白页会被计入 quality，而不是静默消失</span>
+
+process_pdf(pdf, out1, dpi=150, lang=<span class="s">"eng"</span>, tesseract_cmd=<span class="k">None</span>, extract_embedded=<span class="k">False</span>)
+<span class="c"># side_effect=RuntimeError("timeout") → 断言 closed["done"] is True</span>
+
+<span class="c"># 第二组：两页，第一页有字，第二页是空格</span>
+manifest = json.loads((out2 / <span class="s">"output.json"</span>).read_text())
+manifest[<span class="s">"quality"</span>] == {
+  <span class="s">"total_pages"</span>: 2,
+  <span class="s">"empty_pages"</span>: 1,
+  <span class="s">"empty_page_rate"</span>: 0.5
+}</pre>
+    </details>
+
+    <p><span class="tag stub">桩</span><span class="tag synth">合成语料</span>这条测试证明的是“工序逻辑”，不是 Tesseract 的识别率。识别率要在真实扫描件上量；工序正确性可以在 CI 里每次跑。</p>
+
+    <h3>早期的一次“图片入文”实验</h3>
+
+    <p>翻 2026-06-02 的运行日志，会看到当时的 chunk 里夹着这样的块：</p>
+
+    <details class="log">
+      <summary>运行日志摘录 · 图片区域被转成文字并入正文<span class="meta">log/runtime/chunk_(1) 切断用阀__dc15cee029ab_20260602_172557.log</span></summary>
+      <pre><span class="c">&lt;!-- IMAGE ANALYSIS BEGIN --&gt;</span>
+该图片展示了通用阀门的分类结构，通用阀门分为驱动类和自动类；
+驱动类包含截断阀类（闸阀、截止阀、旋塞阀、球阀、蝶阀、隔膜阀）、调节阀类（节流阀）；
+自动类包含止回阀类（止回阀）、安全阀类（安全阀）、分流阀类（分流阀）、调节阀类（调节阀）。
+[OCR] 通用阀门
+驱动类
+自动类
+截断阀类
+闸阀
+截止阀
+...
+<span class="c">&lt;!-- IMAGE ANALYSIS END --&gt;</span></pre>
+    </details>
+
+    <p>这是一个很有代表性的“早期折中”：图 1-3 是一棵阀门分类树，纯文本 OCR 只能得到一堆散落的词，读不出层级；于是当时的流水线把图片的语义描述也拼进正文，让下游的 LLM 至少知道“这是一棵树”。它确实提升了这一块的可用性，但也带来一个必须承认的问题——<strong>图片描述不是原文</strong>，它可以被检索到，却不应该被当作证据引用。</p>
+
+    <p>现在的做法更克制：正文只走 OCR 文本，图片作为独立产物保留（可选抽取内嵌图）；chunk 上保留 <code>has_pic_marker</code> 与 <code>contains_table</code> 两个结构标记，供检索与展示层判断“这块含图/含表”，而不是把模型生成的描述混进原文。</p>
+
+    <div class="decision">
+      <div><h6>路线 A · 本地 OCR</h6><p>Tesseract 离线、便宜、确定性好；缺点是阅读顺序和版面结构基本丢失，复杂表格只能得到线性的词串。</p></div>
+      <div><h6>路线 B · 视觉模型描述</h6><p>能读懂图和复杂版面，但成本高、结果不稳定，而且“描述”天然不是“原文”，会污染证据链。</p></div>
+      <div><h6>当时的决定</h6><p>正文用 A；图片保留为独立产物，需要时再做描述，且明确标注为非证据。先把“字”拿对，再谈“版面”。</p></div>
+    </div>
+
+    <h3 class="deep">原理：Tesseract 在这条链路里到底做了什么</h3>
+
+    <div class="deep">
+      <p>很多人把 OCR 想成“图片进、文字出”的黑盒。实际上 Tesseract 4/5 的主干是四步：<strong>页面分割 → 文本行检测 → 行内特征序列 → LSTM 解码</strong>。输入页图先转灰度、做局部自适应二值化，把墨迹与纸面分开；再做连通域分析，找出行、块、列（默认 <code>psm 3</code> 是“全自动页面分割”）；每一行被切成固定高度的特征条带，按序列送进 LSTM，用 <code>chi_sim</code> 的字形与语言打分做解码。</p>
+      <p>关键结论是：<strong>它输出的是“视觉行序”，不是“逻辑阅读序”</strong>。阅读顺序在行分割阶段就被丢掉了；表格线会被当成字符噪声或分隔符，跨行单元格被拆成多条文本；双栏页面可能被按“先左后右”串成一行。所以 OCR 文本适合做召回，不适合直接当结构化表格用。</p>
+      <p>300 dpi 的道理也在这里：小五号汉字在 72 dpi 下只有 7~9 像素高，特征条带归一化后笔画与偏旁几乎糊在一起；300 dpi 下字高约 30~40 像素，结构才分得开。继续升到 600 dpi 不会增加信息，只会把噪声和内存一起放大。语言包选 <code>chi_sim+eng</code>，是因为中文模型对 <code>DN / PN / API-13B</code> 这类拉丁串的建模很弱，英文模型又完全不懂汉字。</p>
+      <p>脚本目前没有显式设置 <code>psm</code>，走默认 3。对双栏或表格密集的页，可以试 <code>--psm 6</code>（统一文本块）或接一个版面分析模型；这属于第 01 章末尾列的“版面理解”缺口，不是当前 OCR 工序的职责。</p>
+    </div>
+
+    <h3>还没解决的部分</h3>
+
+    <p>这一章的改造解决的是“工序可靠性”，不是“版面理解”。三个已知缺口，应该被写进下一轮任务，而不是藏在“OCR 已支持”这句话里：</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">GAP 01</div><h5>没有版面分析</h5><p>双栏、跨栏、页眉页脚、图注与正文的阅读顺序没有专门处理。OCR 输出按视觉行序拼接，遇到双栏会“左右串行”。</p></div>
+      <div class="card"><div class="num">GAP 02 · 09 章已补</div><h5>表格结构只认 Markdown</h5><p>第一代切分器的表头续写只识别管道表（<code>| a | b |</code>）；OCR 输出的是没有管道符的纯文本，触发不了保护。09 章 P1-03 把这条路补上：OCR 用 <code>image_to_data</code> 坐标聚类重建 Markdown 表，切分器再识别 HTML <code>&lt;table&gt;</code> 与空白对齐表，实测 30 个切分块全部续表头。</p></div>
+      <div class="card"><div class="num">GAP 03</div><h5>没有字准率基线</h5><p>旋转页、低对比度扫描、手写批注的字符准确率没有系统评测；目前的质量指标只覆盖“空不空”，不覆盖“错多少”。</p></div>
+    </div>
+
+    <div class="src"><b>来源</b> src/utils/pdf_ocr_extract.py · src/utils/pdf_to_200pages.py · tests/test_module3_contracts.py · docs/modules/module-03-Contextual父子分块与HyperFact抽取.md · log/runtime/chunk_(1) 切断用阀__dc15cee029ab_20260602_172557.log</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 02 ══════════════════════════ -->
+<section class="chapter" id="c2">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">02</div>
+      <div>
+        <div class="ch-kicker">Chunking · 分块决定模型能看见什么</div>
+        <h2 class="ch-title">切分：从“按字数剁开”，到父子两层与面包屑</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">OCR 把字救出来了，接下来是最容易被低估的一步：切块。切分不是“把长文本切开”，而是在决定模型每次能看见多少上下文、能不能看见表头、能不能把“它”指回正确的主语。</p>
+
+    <h3>一份日志里的“目录块”</h3>
+
+    <p>2026-06-02 的这份日志，是切分问题的现场证据。这一个 chunk 里同时装着：1.3.5 通用分类法、1.4.1 公称通径、1.4.2.1 公称压力、1.4.2.2 工作压力，外加表 1-1 与表 1-2。模型交回的结果是 <mark>49 个实体、50 条关系</mark>。</p>
+
+    <p>它不是“抽错了”，而是“抽成了目录”：<code>闸阀、截止阀、球阀、旋塞阀、蝶阀、隔膜阀、节流阀、止回阀、安全阀、减压阀、疏水阀……</code> 凡是这一块里出现过的名词，几乎都被抄成了实体；关系也大多是“包含”。这不是知识抽取，这是对目录页的复述。</p>
+
+    <details class="log">
+      <summary>运行日志摘录 · 一个块里的同名实体<span class="meta">log/runtime/chunk_(1) 切断用阀__dc15cee029ab_20260602_172557.log</span></summary>
+      <pre><span class="c">// 同一个 chunk 的输出里，出现了两个同名、同类型、不同语境的实体：</span>
+{<span class="s">"name"</span>: <span class="s">"调节阀类"</span>, <span class="s">"type"</span>: <span class="s">"设备/部件"</span>, <span class="s">"description"</span>: <span class="s">"驱动类下的调节阀类"</span>},
+{<span class="s">"name"</span>: <span class="s">"调节阀类"</span>, <span class="s">"type"</span>: <span class="s">"设备/部件"</span>, <span class="s">"description"</span>: <span class="s">"自动类下的调节阀类"</span>}
+
+<span class="c">// 这不是模型幻觉：图 1-3 的树里，驱动类和自动类下面各有一个“调节阀类”。</span>
+<span class="c">// 块太大，模型只能靠描述区分；而图谱只认名字，第二个会覆盖第一个。</span></pre>
+    </details>
+
+    <p>这条日志同时暴露了两个下游问题：块太大导致指代混淆（同名的两个“调节阀类”），以及名字主键导致覆盖（第 04 章会讲）。切分是第一现场。</p>
+
+    <div class="note">
+      <span class="label">项目里留下的一条经验</span>
+      <p><code>AGENTS.md</code> 里有一句后来补上的话：在 1500 token 下，一份密集的技术文档会把 8 个以上不相关的章节塞进一个块，模型会对它看见的每个名词做“目录式倾倒”，一个块能抽 120 多个实体；密集文档应把 <code>chunk_target_tokens</code> 降到 800。这不是拍脑袋的参数，是被这些日志教出来的。</p>
+    </div>
+
+    <h3>旧切分器的四个结构性缺陷</h3>
+
+    <div class="grid g2">
+      <div class="card"><div class="num">DEFECT 01</div><h5>没有主语</h5><p>“其有效孔隙度需 ≥12%”离开“3.2 砂岩孔隙度标准”这个标题后，检索时不知道“其”是谁。裸块丢的不是字，是语境。</p></div>
+      <div class="card"><div class="num">DEFECT 02</div><h5>没有表头</h5><p>一张 30 行的储层分级表被硬截断，后半张没有列名。模型看见“8%~12% / 0.2~1.0 / 45%~60%”，却不知道这三列分别是孔隙度、渗透率、含油饱和度。</p></div>
+      <div class="card"><div class="num">DEFECT 03</div><h5>token 是估的</h5><p>用“中文字符数 + 其他字符 / 3.5”估算 token。中文、英文、数字、表格符号的切分规则完全不同，估偏了就会在“上限”附近反复越界。</p></div>
+      <div class="card"><div class="num">DEFECT 04</div><h5>没有重叠、没有层级</h5><p>相邻块各说各话，跨块的条件和结论接不上；也没有“小块精确召回、大块提供语境”的两层结构。</p></div>
+    </div>
+
+    <h3>改造：五件套</h3>
+
+    <div class="steps">
+      <div class="step">
+        <h5>用真实 tokenizer 计数，而不是估</h5>
+        <p>直接加载本地 <code>models/paraphrase-multilingual-MiniLM-L12-v2/tokenizer.json</code>，用 Rust <code>tokenizers</code> 的 <code>encode</code> 数 token；按路径缓存，避免每次分块都重新加载。没有模型文件时才退回启发式估算。</p>
+      </div>
+      <div class="step">
+        <h5>先按句子边界切，超限再字符二分硬切</h5>
+        <p>段落内先按 <code>。！？；</code> 切句；如果单句仍然超过 <code>target_tokens</code>（例如没有标点的长中文、超长表格单元格），就对该片段做字符二分：找到最大的 <code>mid</code>，使 <code>text[idx:idx+mid]</code> 的 token 数 ≤ 上限。这样“绝不超限”是算法保证的，不是概率保证的。</p>
+      </div>
+      <div class="step">
+        <h5>标题栈 → 章节路径 → 上下文头</h5>
+        <p>扫描 Markdown 的 <code># / ## / ###</code>，维护标题栈，生成 <code>section_path</code>（如“储层评价规范 &gt; 3.2 砂岩孔隙度标准”），再拼成 <code>[文档: 测井规范.md | 章节: 3.2 砂岩孔隙度标准]</code> 的 <code>contextual_text</code>。这就是 Anthropic 2024 Contextual Retrieval 的做法：给每个块补上“它属于哪里”。</p>
+      </div>
+      <div class="step">
+        <h5>父子双层：父块给模型，子块给检索</h5>
+        <p>父块保留完整段落与整张表（默认 1500 token），用于抽取与生成；子块更细（第一版 300 token / 50 重叠，09 章补全后改为 100 / 20），用于稠密向量与 BM25 精确召回。子块通过 <code>CHILD_OF</code> 指回父块，召回后再“Small-to-Big”回填完整原文。</p>
+      </div>
+      <div class="step">
+        <h5>表格按行切，每片续写表头</h5>
+        <p>检测管道表；超限时按行累加，每片顶部自动复制表头与分隔线；如果表头本身都超限，退化为字符硬切；如果单行超限，也对单行硬切。目标只有一个：任何一片都能独立读懂。</p>
+      </div>
+    </div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 460" role="img" aria-label="父子分块与章节面包屑">
+        <text x="30" y="26" class="s-mono">FIG. 02 — 同一份文档，两种粒度：父块保语境，子块保精度</text>
+
+        <rect x="34" y="44" width="920" height="48" class="s-box"/>
+        <text x="48" y="64" class="s-ttl-s">测井规范.md</text>
+        <text x="48" y="82" class="s-mono"># 储层评价规范 / ## 3.2 砂岩孔隙度标准 / ## 3.3 泥岩特征 / 表 3-2 储层分级</text>
+        <g fill="rgba(176,67,31,.18)">
+          <rect x="360" y="52" width="96" height="6"/>
+          <rect x="470" y="52" width="70" height="6"/>
+          <rect x="560" y="52" width="78" height="6"/>
+        </g>
+
+        <line x1="500" y1="96" x2="500" y2="126" class="s-line-soft"/>
+        <text x="508" y="118" class="s-mono">chunk_hierarchical()</text>
+
+        <rect x="34" y="132" width="438" height="72" class="s-box-a"/>
+        <text x="48" y="152" class="s-ttl-s">P1 · parent</text>
+        <text x="48" y="170" class="s-mono">[文档: 测井规范.md | 章节: 3.2 砂岩孔隙度标准]</text>
+        <text x="48" y="188" class="s-lbl-s">完整段落 + 完整表格 · 用于抽取与生成</text>
+        <text x="380" y="152" class="s-mono">≈1500 tok</text>
+
+        <rect x="492" y="132" width="462" height="72" class="s-box-a"/>
+        <text x="506" y="152" class="s-ttl-s">P2 · parent</text>
+        <text x="506" y="170" class="s-mono">[文档: 测井规范.md | 章节: 3.3 泥岩特征]</text>
+        <text x="506" y="188" class="s-lbl-s">父块之间不重叠 · 保留章节边界</text>
+        <text x="842" y="152" class="s-mono">≈1500 tok</text>
+
+        <line x1="140" y1="204" x2="140" y2="240" class="s-line-soft"/>
+        <line x1="360" y1="204" x2="360" y2="240" class="s-line-soft"/>
+        <line x1="600" y1="204" x2="600" y2="240" class="s-line-soft"/>
+        <line x1="840" y1="204" x2="840" y2="240" class="s-line-soft"/>
+
+        <rect x="40" y="248" width="212" height="58" class="s-box-t"/>
+        <text x="52" y="268" class="s-ttl-s">C1 · child</text>
+        <text x="52" y="286" class="s-mono">300 tok · 50 overlap</text>
+        <text x="52" y="302" class="s-mono">parent_chunk_id = P1</text>
+
+        <rect x="270" y="248" width="212" height="58" class="s-box-t"/>
+        <text x="282" y="268" class="s-ttl-s">C2 · child</text>
+        <text x="282" y="286" class="s-mono">含重叠前缀</text>
+        <text x="282" y="302" class="s-mono">parent_chunk_id = P1</text>
+
+        <rect x="500" y="248" width="212" height="58" class="s-box-t"/>
+        <text x="512" y="268" class="s-ttl-s">C3 · child</text>
+        <text x="512" y="286" class="s-mono">表格前半 · 带表头</text>
+        <text x="512" y="302" class="s-mono">parent_chunk_id = P1</text>
+
+        <rect x="730" y="248" width="212" height="58" class="s-box-t"/>
+        <text x="742" y="268" class="s-ttl-s">C4 · child</text>
+        <text x="742" y="286" class="s-mono">表格后半 · 表头续写</text>
+        <text x="742" y="302" class="s-mono">parent_chunk_id = P1</text>
+
+        <g stroke="#9a7420" stroke-width="1" stroke-dasharray="3 3" fill="none">
+          <rect x="252" y="254" width="26" height="46"/>
+          <rect x="482" y="254" width="26" height="46"/>
+          <rect x="712" y="254" width="26" height="46"/>
+        </g>
+        <text x="252" y="322" class="s-mono" fill="#9a7420">overlap</text>
+
+        <line x1="958" y1="248" x2="958" y2="306" stroke="#b0431f" stroke-width="1.2"/>
+        <line x1="952" y1="248" x2="958" y2="248" stroke="#b0431f" stroke-width="1.2"/>
+        <line x1="952" y1="306" x2="958" y2="306" stroke="#b0431f" stroke-width="1.2"/>
+        <text x="958" y="334" text-anchor="end" class="s-mono" fill="#b0431f">char_start..char_end</text>
+
+        <rect x="34" y="356" width="920" height="70" class="s-box-t"/>
+        <text x="48" y="378" class="s-ttl-s">Small-to-Big</text>
+        <text x="48" y="398" class="s-lbl-s">检索在子块上命中 → 按 parent_chunk_id 回填父块 → 送给 LLM 的是完整语境，不是 300 token 的碎片。</text>
+        <text x="48" y="416" class="s-mono">doc[char_start:char_end] == chunk.text（测试断言 100%）</text>
+      </svg>
+      <figcaption><span class="fno">FIG.02</span>父子分块不是“多切一层”，而是把两种互相冲突的需求分开：抽取与生成要完整语境，向量与词法召回要细粒度。重叠只给子块，父块不重叠，避免事实边重复。</figcaption>
+    </figure>
+
+    <h3>为什么“绝不超限”值得用二分法保证</h3>
+
+    <p>大部分切分器会“尽量不超限”：先按段落装，装不下了就切。遇到一段没有标点的中文、或者一张超大表格，这个“尽量”就会失效。失效的后果不是“块稍微大一点”，而是<strong>向量模型直接截断</strong>、<strong>LLM 上下文被挤占</strong>、<strong>表格最后几行永远丢</strong>。</p>
+
+    <p>所以这里把上限做成硬约束：任何片段只要超限，就进入字符二分；二分返回的是“满足上限的最大前缀”，然后继续处理剩余部分。它不是启发式，是不变量（invariant）。测试也按不变量写：不是“平均不超”，而是“每一个块都 ≤ target”。</p>
+
+    <pre class="deep"><span class="k">def</span> _hard_split_text(self, text, max_tokens, base_offset):
+    <span class="c"># 对无标点/超长片段做字符二分，返回若干 (text, start, end)</span>
+    idx = <span class="n">0</span>
+    <span class="k">while</span> idx &lt; <span class="k">len</span>(text):
+        <span class="k">if</span> self.count_tokens(text[idx:]) &lt;= max_tokens:
+            <span class="c"># 剩余部分已经装得下，收尾</span>
+            ...
+            <span class="k">break</span>
+        lo, hi, best = <span class="n">1</span>, <span class="k">len</span>(text) - idx, <span class="n">1</span>
+        <span class="k">while</span> lo &lt;= hi:
+            mid = (lo + hi) // <span class="n">2</span>
+            <span class="k">if</span> self.count_tokens(text[idx:idx + mid]) &lt;= max_tokens:
+                best = mid; lo = mid + <span class="n">1</span>
+            <span class="k">else</span>:
+                hi = mid - <span class="n">1</span>
+        <span class="c"># 取 text[idx:idx+best] 作为一块，继续</span>
+        ...
+        idx += best</pre>
+
+    <h3>实验：把“块”当成契约来测</h3>
+
+    <p>模块 3 的专项测试没有去测“切得好不好看”，而是测三条可证伪的契约：零超限、偏移精确、表头续写。测试用的目标上限被故意调到很小（30、40、60 token），让边界条件在几行文本内就出现。</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>断言</th><th>构造</th><th>期望</th><th>结果</th></tr></thead>
+        <tbody>
+          <tr><td>无标点长中文不超限</td><td>“砂岩储层有效孔隙度渗透率测井解释标准”重复 15 次；target=30</td><td>块数 &gt; 2，且每块 <code>token_count ≤ 30</code></td><td class="mono">PASS</td></tr>
+          <tr><td>计数与元数据一致</td><td>同上</td><td><code>chunker.count_tokens(text) == token_count</code></td><td class="mono">PASS</td></tr>
+          <tr><td>超限表格按行切且保留表头</td><td>12 行岩性表；target=60</td><td>多块；每块以 <code>| 岩性 | 孔隙度 | 结论 |</code> + 分隔线开头；≤60</td><td class="mono">PASS</td></tr>
+          <tr><td>极端小上限表格</td><td>同一张表；target=40</td><td>全部 ≤40（触发退化路径）</td><td class="mono">PASS</td></tr>
+          <tr><td>偏移精确对齐</td><td>多级标题文档；父/子块</td><td><code>doc[char_start:char_end] == chunk.text</code></td><td class="mono">PASS (100%)</td></tr>
+          <tr><td>上下文头正确</td><td>同上</td><td>父/子块 <code>contextual_text</code> 含“文档: / 章节:”</td><td class="mono">PASS</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tnote">口径：tests/test_module3_contracts.py；合成语料、真实 tokenizer 权重；模块 3 归档时全量回归 59 项通过（31.718 s）。</div>
+
+    <div class="note">
+      <span class="label">这条实验真正证明了什么</span>
+      <p>它证明了“分块器的边界行为是可重复的”，不证明“分块参数在真实语料上最优”。参数（1500 / 300 / 50）仍然是经验值；真正的调参要在检索评测集上做，而那个评测集是第 05 章才建起来的。</p>
+    </div>
+
+    <h3>代价：块变多，调用变多</h3>
+
+    <p>父子分块会显著增加 chunk 数量，而每个父块都要调用一次 LLM 抽取。这是实打实的成本。抵消它的是三件事：子块不参与抽取（只参与召回）；父块抽取走线程池并发（<code>max_concurrent=4</code>）；每完成一个块就原子落盘断点，失败只重跑未完成的块，而不是整本重来。</p>
+
+    <p>还有一个容易被忽略的收益：<code>char_start / char_end</code> 让每个块都能被精确锚回原文。没有它，“引用”只能到文档级；有了它，才能做到第 04 章那种“事实 → chunk → 字符区间”的证据链。</p>
+
+    <div class="note warn deep">
+      <span class="label">一个已经对齐的参数（09 章 P1-02）</span>
+      <p>第一版子块按 300 token 设计，但嵌入模型 <code>paraphrase-multilingual-MiniLM-L12-v2</code> 的窗口只有 <code>max_seq_length: 128</code>；300 token 送进去，后 60% 的内容对稠密召回不可见。09 章把配置改为 <code>child_target_tokens=100</code> / <code>overlap=20</code>，并让 <code>chunk_hierarchical()</code> 先算章节面包屑占用的真实 token，再从正文预算中扣除：<code>effective_budget = max(32, 100 - prefix_tokens)</code>。测试用真实 Rust tokenizer 断言每个 <code>contextual_text</code> 都 ≤ 128 token，文档尾部信息也能被子块独立召回。100 不是拍脑袋：128 减去 15–30 token 的面包屑，再留一点安全余量。换嵌入模型时，这个数要重新算。</p>
+    </div>
+
+    <div class="src"><b>来源</b> src/extraction/chunker.py · src/extraction/models.py · tests/test_module3_contracts.py · AGENTS.md（chunk size 调优） · log/runtime/chunk_(1) 切断用阀__dc15cee029ab_20260602_172557.log</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 03 ══════════════════════════ -->
+<section class="chapter" id="c3">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">03</div>
+      <div>
+        <div class="ch-kicker">Extraction · 提示词是软约束，代码是硬约束</div>
+        <h2 class="ch-title">抽取：让模型交出的不是“词表”，而是“事实”</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">块切好了，接下来是让模型把知识交出来。第一版的做法很标准：给一份带规则和 JSON 模板的 prompt，让模型输出实体列表与二元关系。它抽得挺像样，直到你开始核对“这句话到底说了什么”。</p>
+
+    <h3>第一版 prompt：不粗糙，但结构不对</h3>
+
+    <p>从 2026-06-02 的日志里能还原出当时的 prompt。它有术语保护、有噪声处理、有类型枚举、有输出格式，甚至规定了“不含领域知识时返回空列表”。放在今天看，它不是一份敷衍的提示词。</p>
+
+    <details class="log deep">
+      <summary>旧 prompt 的规则骨架（摘自运行日志）<span class="meta">log/runtime/chunk_(1) 切断用阀__dc15cee029ab_20260602_172557.log</span></summary>
+      <pre>你是石油工程领域的知识抽取器。从给定文本中抽取实体和关系，输出 JSON。
+
+1. 只抽取文本中明确出现的事实，不要推断、不要补充。
+2. 已用【】标记领域术语（如【有效孔隙度】），不要拆分这些术语。
+3. 实体类型：设备/部件、地层、岩石、流体、工艺、参数、标准/规范、....
+   关系类型：包含、属于、测量、识别、影响、位于、....
+4. 每个实体必须给出 description（50 字以内）。
+5. 如果文本是噪声（目录、页眉、致谢），返回 {"entities": [], "relations": []}。
+
+输出模板：
+{"entities":[{"name":"...","type":"...","description":"≤15字"}],
+ "relations":[{"source":"...","target":"...","relation_type":"..."}]}</pre>
+    </details>
+
+    <p>注意两个细节：规则 4 说描述“50 字以内”，模板却写“≤15字”——prompt 内部已经自相矛盾；关系类型给了枚举，却又允许模型自由发明。前者会让模型在两种约束之间摇摆，后者会让词表在几十个块之后彻底失控。</p>
+
+    <h3>三个具体病灶</h3>
+
+    <div class="grid g3">
+      <div class="card">
+        <div class="num">病灶 01</div>
+        <h5>条件蒸发</h5>
+        <p>原文：“温度 &gt;120℃ 且含水饱和度 &lt;40% 时，细砂岩有效孔隙度 ≥12% 属于Ⅰ类储层。”<br>抽出：<code>(细砂岩, 属于, Ⅰ类储层)</code>。四个限定条件全没了，事实变成了无条件断言。</p>
+      </div>
+      <div class="card">
+        <div class="num">病灶 02</div>
+        <h5>类型漂移</h5>
+        <p>2026-11-20 的日志里：<code>地下地层 → 设备/部件</code>、<code>测井资料 → 标准/规范</code>、<code>储层 → 功能/作用</code>。类型一错，关系的起点/终点约束就全乱了。</p>
+      </div>
+      <div class="card">
+        <div class="num">病灶 03</div>
+        <h5>主宾倒置</h5>
+        <p>倒装句或长定语会让模型把“孔隙度”当成主语，输出 <code>(孔隙度, 属于, 细砂岩)</code>。二元边没有方向校验，错了也能写进图。</p>
+      </div>
+    </div>
+
+    <p>把这三个病灶放在一起看，会发现它们不是“模型不够聪明”，而是<strong>输出结构装不下知识</strong>。真实的技术规范不是“A 属于 B”，而是“在条件 C 下，A 的指标 D 达到 E，判为 F”。用二元边去装，条件一定掉，方向一定飘，类型一定凑。</p>
+
+    <div class="note warn">
+      <span class="label">类型漂移为什么致命</span>
+      <p>实体类型在图里不是标签，是“接口”。<code>测量</code> 这个关系的起点应该是测井方法，终点应该是岩石或流体；如果“地下地层”被标成“设备/部件”，它就永远接不进正确的关系 schema。后期做 schema 校验时，这类实体不是“稍微不准”，而是直接被判为非法端点。</p>
+    </div>
+
+    <h3>改造：HyperFact + EDC + 代码门禁</h3>
+
+    <p>新结构把“一句话”升级成一个事实节点，而不是一条边。这个想法来自 HyperGraphRAG 与 EDC（Extract–Define–Canonicalize，EMNLP 2024）：先把知识抽成 n 元事实，再让实体带着定义进入规范化。</p>
+
+    <div class="steps">
+      <div class="step">
+        <h5>实体：带上下文定义，而不只是名字</h5>
+        <p><code>{name, type, canonical_type, description, context_definition, aliases}</code>。其中 <code>context_definition</code> 是“在这段文本里它指什么”，例如“核磁共振测井：利用氢核弛豫时间 T2 谱测量孔隙度的测井方法”。它既是消歧依据，也是同义判定的输入。</p>
+      </div>
+      <div class="step">
+        <h5>事实：一句完整断言 + 参与实体 + 限定条件</h5>
+        <p><code>:Fact {fact_id, statement, entities[], qualifiers{}, evidence, chunk_id, document_id}</code>。<code>qualifiers</code> 是键值对：<code>{"温度": "&gt;120℃", "含水饱和度": "&lt;40%", "有效孔隙度": "≥12%"}</code>。条件不再“附在边上”，而是事实的一部分。</p>
+      </div>
+      <div class="step">
+        <h5>关系：仍然保留，但必须过 schema</h5>
+        <p><code>{source, target, relation_type, evidence, qualifiers, chunk_id}</code>。关系类型必须来自 <code>domain_config</code> 的白名单；<code>relation_schemas</code> 规定起点/终点的类型范围；<code>allow_free</code> 被关掉，模型不能自创关系名。</p>
+      </div>
+      <div class="step">
+        <h5>提示词里加 EDC 与“禁止丢条件”</h5>
+        <p>要求模型对每个实体给一句“在本段中的定义”；对每个事实保留全部阈值、单位、层位、岩性；关系方向必须与原文语义一致；输出前自检“主语是不是被倒置”。但真正兜底的不是这段提示词，是下一步。</p>
+      </div>
+      <div class="step">
+        <h5>代码硬校验：端点闭包、白名单、schema</h5>
+        <p>LLM 返回后先 NFKC 规范化；按 <code>(canonical_type, name)</code> 去重；关系两端必须能在实体列表里找到（端点闭包），找不到就丢弃；类型与关系必须在白名单内；再按 <code>relation_schemas</code> 检查端点类型。任何一步不过，记 <code>LLM_SCHEMA_ERROR</code> 或直接降级为 Fact，不写脏边。</p>
+      </div>
+    </div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 500" role="img" aria-label="二元边与 HyperFact 的对比">
+        <text x="30" y="26" class="s-mono">FIG. 03 — 同一句话的两种建模：二元边丢条件，Fact 超边保条件</text>
+
+        <rect x="34" y="36" width="932" height="70" class="s-box"/>
+        <text x="48" y="60" class="s-lbl">原文：温度 &gt;120℃ 且含水饱和度 &lt;40% 时，细砂岩有效孔隙度 ≥12% 属于Ⅰ类储层。</text>
+        <text x="48" y="84" class="s-mono">一句话里有 5 个参与概念、3 个阈值条件、1 个判定结论</text>
+
+        <text x="60" y="142" class="s-ttl-s">旧：拆成二元边</text>
+        <text x="270" y="142" class="s-mono">条件只能挂在边上，抽一次丢一次</text>
+
+        <line x1="158" y1="222" x2="286" y2="222" class="s-line" marker-end="url(#arrow)"/>
+        <text x="196" y="212" class="s-mono">属于</text>
+        <rect x="86" y="196" width="72" height="52" class="s-box"/>
+        <text x="100" y="228" class="s-lbl">细砂岩</text>
+        <rect x="290" y="196" width="96" height="52" class="s-box"/>
+        <text x="304" y="228" class="s-lbl">Ⅰ类储层</text>
+
+        <rect x="60" y="286" width="340" height="76" fill="rgba(176,67,31,.05)" stroke="rgba(176,67,31,.3)" stroke-dasharray="4 4"/>
+        <text x="72" y="306" class="s-mono" fill="#b0431f">被丢掉的条件</text>
+        <g>
+          <rect x="72" y="318" width="70" height="26" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="78" y="336" class="s-mono">温度&gt;120℃</text>
+          <rect x="148" y="318" width="90" height="26" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="154" y="336" class="s-mono">含水&lt;40%</text>
+          <rect x="244" y="318" width="62" height="26" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="250" y="336" class="s-mono">≥12%</text>
+          <rect x="312" y="318" width="76" height="26" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="318" y="336" class="s-mono">有效孔隙度</text>
+        </g>
+        <text x="404" y="230" class="s-mono" fill="#b0431f">→ 变成无条件断言</text>
+
+        <text x="540" y="142" class="s-ttl-s">新：一个 :Fact 超边</text>
+        <rect x="540" y="156" width="420" height="126" class="s-box-a"/>
+        <text x="556" y="178" class="s-ttl-s">:Fact</text>
+        <text x="600" y="178" class="s-mono">fact_id = sha256(chunk_id\0statement)[:24]</text>
+        <text x="556" y="200" class="s-lbl-s">statement：温度&gt;120℃ 且含水&lt;40% 时，</text>
+        <text x="556" y="218" class="s-lbl-s">细砂岩有效孔隙度≥12% → Ⅰ类储层</text>
+        <g>
+          <rect x="556" y="232" width="74" height="24" fill="rgba(154,116,32,.1)" stroke="rgba(154,116,32,.4)"/>
+          <text x="562" y="249" class="s-mono">温度: &gt;120℃</text>
+          <rect x="636" y="232" width="84" height="24" fill="rgba(154,116,32,.1)" stroke="rgba(154,116,32,.4)"/>
+          <text x="642" y="249" class="s-mono">含水: &lt;40%</text>
+          <rect x="726" y="232" width="76" height="24" fill="rgba(154,116,32,.1)" stroke="rgba(154,116,32,.4)"/>
+          <text x="732" y="249" class="s-mono">孔隙度: ≥12%</text>
+          <rect x="808" y="232" width="72" height="24" fill="rgba(154,116,32,.1)" stroke="rgba(154,116,32,.4)"/>
+          <text x="814" y="249" class="s-mono">层位: 砂岩</text>
+        </g>
+        <text x="556" y="274" class="s-mono">qualifiers 是事实的一部分，不是边的注释</text>
+
+        <g>
+          <rect x="540" y="372" width="96" height="46" class="s-box-b"/>
+          <text x="552" y="400" class="s-lbl">细砂岩</text>
+          <rect x="646" y="372" width="106" height="46" class="s-box-b"/>
+          <text x="658" y="392" class="s-lbl">含水饱和度</text>
+          <text x="658" y="408" class="s-mono">参数实体</text>
+          <rect x="762" y="372" width="96" height="46" class="s-box-b"/>
+          <text x="774" y="400" class="s-lbl">有效孔隙度</text>
+          <rect x="868" y="372" width="92" height="46" class="s-box-b"/>
+          <text x="880" y="400" class="s-lbl">Ⅰ类储层</text>
+        </g>
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="590" y1="282" x2="590" y2="366"/>
+          <line x1="700" y1="282" x2="700" y2="366"/>
+          <line x1="810" y1="282" x2="810" y2="366"/>
+          <line x1="914" y1="282" x2="914" y2="366"/>
+        </g>
+        <text x="600" y="354" class="s-mono">INVOLVES</text>
+
+        <line x1="34" y1="432" x2="966" y2="432" class="s-line-soft"/>
+        <text x="34" y="456" class="s-mono">代码门禁：NFKC 规范化 → (canonical_type, name) 去重 → 端点闭包 → 类型/关系白名单 → relation_schemas 校验</text>
+        <text x="34" y="476" class="s-mono" fill="#b0431f">任何一步不过：丢弃该关系，保留 Fact；绝不让“看起来像关系”的脏边进图。</text>
+      </svg>
+      <figcaption><span class="fno">FIG.03</span>HyperFact 的核心不是“多连几个实体”，而是把限定条件与判定结论写进同一个 fact 节点。二元边只能表达“谁和谁有关”，无法表达“在什么条件下、按什么阈值、判成什么”。</figcaption>
+    </figure>
+
+    <h3>提示词与代码的分工</h3>
+
+    <p>这里有一条贯穿整个项目的原则：<strong>提示词负责“让模型愿意按结构输出”，代码负责“不接受不符合结构的东西”。</strong> 只靠提示词，模型总会有一部分自由发挥；只靠代码后验，抽取会因为丢关系而变稀疏。两者必须一起用。</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>约束</th><th>放在提示词里</th><th>放在代码里</th><th>为什么</th></tr></thead>
+        <tbody>
+          <tr><td>实体类型</td><td>给出枚举与示例</td><td>白名单校验 + canonical_type</td><td>模型可能“创造更贴切的类型”，但图谱只认接口</td></tr>
+          <tr><td>关系方向</td><td>要求语义一致、禁止倒置</td><td>relation_schemas 起点/终点类型检查</td><td>方向错误无法靠后处理“猜回来”，只能拒绝</td></tr>
+          <tr><td>事实条件</td><td>要求保留阈值/单位/层位</td><td>qualifiers 结构校验；statement 非空</td><td>条件丢失是最隐蔽的错误，必须结构化承载</td></tr>
+          <tr><td>端点存在</td><td>要求 source/target 来自实体列表</td><td>端点闭包，找不到即丢弃</td><td>模型会“顺手”写出没抽到的实体</td></tr>
+          <tr><td>噪声</td><td>目录/页眉返回空列表</td><td>空结果也是合法结果；候选术语只进待审池</td><td>不允许用“多抽一点”来换召回</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <details class="log deep">
+      <summary>实验记录 · 4 条关系只有 1 条合法<span class="meta">tests/test_module3_contracts.py :: test_validator_rejects_invalid_relations_and_preserves_fact_qualifiers</span></summary>
+      <pre><span class="c"># 输入 4 条关系：</span>
+<span class="c"># 1) 孔隙度测井 --测量--&gt; 砂岩            （合法）</span>
+<span class="c"># 2) 核磁共振测井 --属于--&gt; 测井方法       （起点类型不匹配 schema）</span>
+<span class="c"># 3) 砂岩 -- invented_relation --&gt; 泥岩     （关系不在白名单）</span>
+<span class="c"># 4) 砂岩 --包含--&gt; 不存在的实体             （端点闭包失败）</span>
+
+validated = extractor._validate_and_canonicalize(raw, doc_text, chunk)
+assert len(validated[<span class="s">"relations"</span>]) == 1
+assert validated[<span class="s">"relations"</span>][0][<span class="s">"relation_type"</span>] == <span class="s">"测量"</span>
+
+<span class="c"># Fact 的 qualifiers 原样保留：</span>
+fact = validated[<span class="s">"facts"</span>][0]
+assert fact[<span class="s">"qualifiers"</span>][<span class="s">"温度"</span>] == <span class="s">"&gt;120℃"</span>
+assert fact[<span class="s">"statement"</span>].startswith(<span class="s">"温度&gt;120℃"</span>)</pre>
+    </details>
+
+    <p><span class="tag synth">合成语料</span><span class="tag stub">桩</span>结论：校验器的<strong>拒绝能力</strong>是确定的——非法关系不会因为“模型很自信”而漏进来。另一条测试还验证了旧数据迁移：当输入只有 relations、没有 facts 时，校验器会按 <code>source + relation_type + target</code> 合成一条 Fact，保证旧格式不会丢证据。</p>
+
+    <h3>并发与成本：小块带来的账单</h3>
+
+    <p>父块变小、块数变多，抽取调用数会成倍增加。这里的做法不是“串行忍着”，而是把块级抽取放进线程池：<code>max_concurrent=4</code>，每个块独立上下文，完成一个就原子更新 <code>_progress.json</code>；一个块失败只影响它自己，重跑时跳过已完成块。</p>
+
+    <p>代价是真实的：并发会把 LLM 的 429 限流概率放大。所以 LLM 客户端的错误必须先分类——<code>LLM_RATE_LIMIT</code> 可重试、<code>LLM_TIMEOUT</code> 可重试、<code>LLM_SCHEMA_ERROR</code> 不可重试——再决定退避还是立刻失败。没有这一步，“并发”只是把失败从串行延迟变成并发雪崩。模块测试里线程池大小设为 3，断言观察到多个工作线程且进度文件未被覆盖。</p>
+
+    <div class="note warn">
+      <span class="label">这一章没有被证明的东西</span>
+      <p>结构化校验能证明“格式正确”，不能证明“抽取正确”。真实 50 页标注语料上的实体/事实 F1 没有实测；架构文档里写的 0.82 / 0.75 是目标值，不是结果。下一步应该先标 200 个句子做黄金集，再谈调 prompt。</p>
+    </div>
+
+    <div class="src"><b>来源</b> src/extraction/llm_extractor.py · src/extraction/models.py · src/extraction/persistence.py · tests/test_module3_contracts.py · docs/modules/module-03-Contextual父子分块与HyperFact抽取.md · log/runtime/chunk_# 工程材料与储层示_5a7bd019b5e109d332049f54_20261120_114834.log</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 04 ══════════════════════════ -->
+<section class="chapter" id="c4">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">04</div>
+      <div>
+        <div class="ch-kicker">Graph construction · 主键是图谱的宪法</div>
+        <h2 class="ch-title">建图：名字不是身份，事务不是可选项</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">抽出来了，接下来要落图。图数据库不会替你思考，它只会忠实放大建模错误：主键选错，同名实体互相覆盖；事务不原子，中途被杀就留下半张图；证据不落到边上，回答就永远说不清“依据哪一段”。</p>
+
+    <h3>旧图模型：一张“按名字索引”的网</h3>
+
+    <p>最初的结构很轻：<code>:Entity {name, type, description, aliases, graph}</code>、<code>:Chunk {chunk_id, text, source_doc, position, graph}</code>，实体与块之间 <code>APPEARS_IN</code>，实体之间 <code>RELATES {type, chunk_ids[]}</code>。唯一约束是 <code>(name, graph)</code>。</p>
+
+    <p>这个模型在示例文档里没问题，因为它只有一个“砂岩”。真实文档里，“砂岩”至少有两个意思：作为<strong>岩石类型</strong>的砂岩，和作为<strong>储层类型</strong>的砂岩。前者该和“沉积构造”“粒度”相连，后者该和“孔隙度下限”“储层分类”相连。按名字唯一，第二个会把第一个覆盖掉——不是“合并”，是“删除”。</p>
+
+    <div class="grid g2">
+      <div class="card">
+        <div class="num">COLLISION A</div>
+        <h5>同名不同类</h5>
+        <p><code>砂岩 / 岩石</code> 与 <code>砂岩 / 储层类型</code>。旧约束只允许一个存在；<code>make_entity_id</code> 按 <code>type + name</code> 生成后，两者可以共存，但名字索引仍然能按“砂岩”查回两条。</p>
+      </div>
+      <div class="card">
+        <div class="num">COLLISION B</div>
+        <h5>同名同类不同义</h5>
+        <p>日志里两个 <code>调节阀类 / 设备/部件</code>：一个在“驱动类”下，一个在“自动类”下。类型相同、名字相同，<code>entity_id</code> 也会相同——内容寻址能解决“同名不同类”，解决不了“同名同类不同义”。系统只能给出 <code>keep_separate_contexts</code> 告警，靠 Fact 的语境隔离；这是当前明确的边界。</p>
+      </div>
+    </div>
+
+    <p>还有一个更隐蔽的覆盖：关系的证据数组 <code>chunk_ids</code> 也是按名字更新的。两个同名实体各自出现在不同文档，更新 <code>chunk_ids</code> 时会把对方的证据拼到自己身上。最后一条边“看起来有 5 段证据”，其实有 3 段是别人的。</p>
+
+    <div class="pull">主键不是数据库的细节，它是“什么算同一个东西”的定义。<small>— 改造笔记，模块 2</small></div>
+
+    <h3>改造：内容寻址的 ID + Fact 超边 + 单事务</h3>
+
+    <div class="steps">
+      <div class="step">
+        <h5>实体 ID = hash(type, name)</h5>
+        <p><code>sha256(f"{entity_type}\0{name}")[:32]</code>。类型参与哈希，所以“砂岩/岩石”和“砂岩/储层类型”天然是两个 ID；名字只用于查询索引，不再承担身份。旧的 <code>(name, graph)</code> 唯一约束被显式删除，<code>entity_id + graph</code> 成为唯一约束。</p>
+      </div>
+      <div class="step">
+        <h5>事实成为一等节点</h5>
+        <p><code>:Fact</code> 通过 <code>FROM_CHUNK</code> 指向来源块，通过 <code>INVOLVES</code> 指向所有参与实体。查询时可以先命中 fact，再沿 <code>INVOLVES</code> 走到实体、沿 <code>FROM_CHUNK</code> 回到原文——一条可逆的证据路径。</p>
+      </div>
+      <div class="step">
+        <h5>子块指向父块</h5>
+        <p><code>:Chunk(child) -[:CHILD_OF]-&gt; :Chunk(parent)</code>。召回命中子块后，沿这条边回填父块；父块不参与细粒度向量匹配，只负责给模型完整语境。</p>
+      </div>
+      <div class="step">
+        <h5>一批写完，一次提交</h5>
+        <p>先把实体、块、事实、关系全部准备成参数化语句，再在<strong>同一个写事务</strong>里提交；失败则整体回滚，不留“实体写了、关系没写”的半张图。批大小 200，事务超时 30 秒。</p>
+      </div>
+      <div class="step">
+        <h5>瞬态错误有限重试，非瞬态立即失败</h5>
+        <p>只对 <code>TransientError</code> 重试，最多 2 次，退避 0.2 → 0.4 → 0.8 秒（上限 1 秒）。连接池 50，获取超时 60 秒。认证失败、schema 失败不重试——重试只会把错误拖长。</p>
+      </div>
+    </div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 520" role="img" aria-label="Neo4j 图模型：Chunk、Fact、Entity 与同义边">
+        <text x="30" y="26" class="s-mono">FIG. 04 — 落图后的形状：块是证据，事实是断言，实体是接口</text>
+
+        <rect x="360" y="46" width="230" height="56" class="s-box"/>
+        <text x="376" y="68" class="s-ttl">:Chunk · parent</text>
+        <text x="376" y="88" class="s-mono">chunk_id / contextual_text</text>
+
+        <rect x="360" y="150" width="230" height="54" class="s-box-t"/>
+        <text x="376" y="172" class="s-ttl">:Chunk · child</text>
+        <text x="376" y="192" class="s-mono">char_start..char_end / level</text>
+
+        <line x1="475" y1="150" x2="475" y2="108" class="s-line" marker-end="url(#arrow)"/>
+        <text x="484" y="132" class="s-mono">CHILD_OF</text>
+
+        <rect x="70" y="150" width="230" height="64" class="s-box-a"/>
+        <text x="86" y="172" class="s-ttl">:Fact</text>
+        <text x="86" y="192" class="s-mono">statement / qualifiers / fact_id</text>
+        <text x="86" y="208" class="s-mono">document_id</text>
+
+        <line x1="300" y1="182" x2="354" y2="182" class="s-line" marker-end="url(#arrow)"/>
+        <text x="306" y="174" class="s-mono">FROM_CHUNK</text>
+
+        <g>
+          <rect x="42" y="330" width="150" height="48" class="s-box-b"/>
+          <text x="56" y="360" class="s-lbl">细砂岩</text>
+          <rect x="212" y="330" width="150" height="48" class="s-box-b"/>
+          <text x="226" y="352" class="s-lbl">核磁共振测井</text>
+          <text x="226" y="368" class="s-mono">canonical</text>
+          <rect x="382" y="330" width="150" height="48" class="s-box-b"/>
+          <text x="396" y="360" class="s-lbl">NMR</text>
+          <rect x="552" y="330" width="150" height="48" class="s-box-b"/>
+          <text x="566" y="352" class="s-lbl">有效孔隙度</text>
+          <text x="566" y="368" class="s-mono">参数</text>
+        </g>
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="118" y1="214" x2="118" y2="324"/>
+          <line x1="185" y1="214" x2="287" y2="324"/>
+          <line x1="240" y1="214" x2="456" y2="324"/>
+          <line x1="265" y1="214" x2="626" y2="324"/>
+        </g>
+        <text x="300" y="310" class="s-mono">INVOLVES</text>
+
+        <line x1="287" y1="330" x2="382" y2="330" class="s-dash-t" marker-end="url(#arrow-t)" marker-start="url(#arrow-t)"/>
+        <text x="300" y="322" class="s-mono" fill="#0f6b60">SYNONYM_OF · 0.95</text>
+
+        <line x1="475" y1="204" x2="475" y2="324" class="s-line-soft" marker-end="url(#arrow)"/>
+        <text x="484" y="274" class="s-mono">APPEARS_IN</text>
+
+        <rect x="700" y="46" width="266" height="236" class="s-box-a"/>
+        <text x="716" y="70" class="s-ttl">同名共存：两个“砂岩”</text>
+        <text x="716" y="90" class="s-mono">唯一约束改为 entity_id + graph</text>
+        <rect x="716" y="104" width="234" height="60" fill="#fffdf7" stroke="#d9d1c2"/>
+        <text x="728" y="124" class="s-mono">name = 砂岩 · type = 岩石</text>
+        <text x="728" y="142" class="s-mono">id = 7a3c… · 只连岩性/粒度</text>
+        <rect x="716" y="174" width="234" height="60" fill="#fffdf7" stroke="#d9d1c2"/>
+        <text x="728" y="194" class="s-mono">name = 砂岩 · type = 储层类型</text>
+        <text x="728" y="212" class="s-mono">id = b91e… · 只连分级/下限</text>
+        <text x="716" y="258" class="s-mono" fill="#b0431f">按 name 查 → 两条；按 id 写 → 不覆盖</text>
+
+        <text x="42" y="420" class="s-mono">写路径：prepare → 单事务提交 → 失败整体回滚；批 200；超时 30s；TransientError 退避重试 2 次</text>
+        <rect x="42" y="436" width="916" height="1" fill="#e8e1d3"/>
+        <text x="42" y="462" class="s-mono">读路径：Fact → INVOLVES → Entity；Fact → FROM_CHUNK → Chunk(child) → CHILD_OF → Chunk(parent)；全程只读</text>
+        <text x="42" y="484" class="s-mono" fill="#6f685c">“名字”只负责被人找到，“ID”负责被系统写对——两者绝不能互换。</text>
+      </svg>
+      <figcaption><span class="fno">FIG.04</span>图模型的三层：Chunk 是证据，Fact 是断言，Entity 是接口。同义边是附加的桥，不是合并；删除任一文档时，只回收它自己的边。</figcaption>
+    </figure>
+
+    <h3>Manifest 2.0：把“重跑”变成一件可验证的事</h3>
+
+    <p>建图最怕的不是慢，是“跑到一半被杀掉，重跑后得到另一张图”。旧版的 <code>_progress.json</code> 只记“做到第几个块”，不记“用的是什么配置、什么模型、什么 prompt”。换了模型或改了 prompt，它照样“续跑”，把两种口径的结果拼在一起。</p>
+
+    <p>Manifest 2.0 把一次入库变成一次有身份的运行：</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>阶段</th><th>含义</th><th>失败后的行为</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">prepared</td><td>输入已校验、指纹已算、输出目录已建</td><td>可安全重跑</td></tr>
+          <tr><td class="mono">extracting</td><td>逐块抽取，块级原子落盘</td><td>跳过已完成块，重跑未完成块</td></tr>
+          <tr><td class="mono">building</td><td>实体/关系/事实已定稿，准备写图</td><td>图事务回滚；重跑从 building 开始</td></tr>
+          <tr><td class="mono">embedding</td><td>三层向量索引重建</td><td>索引状态回 OFFLINE，重跑</td></tr>
+          <tr><td class="mono">resolution_review</td><td>同义候选待审；不自动合并</td><td>保留候选，人工/LLM 再审</td></tr>
+          <tr><td class="mono">publishing → published</td><td>校验和一致，标记可服务；索引未就绪时落 <code>published_degraded</code></td><td>失败置 <code>failed</code>，不对外服务</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>指纹包含：源文件 SHA-256、<code>config_hash</code>、<code>domain_config_hash</code>、prompt 版本、embedding 模型名与维度、<code>skip_resolution</code>。任一不一致，抛 <code>CONFLICT_VERSION_MISMATCH</code>（HTTP 409），而不是“接着跑”。<code>manifest.json</code> 用 <code>tmp → fsync → replace</code> 原子写；<code>outputs_checksum</code> 覆盖实体、关系、块、事实四个文件。</p>
+
+    <h3>实验：20 次随机杀进程，20 次同一个图</h3>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">EVIDENCE 01</div><h5>20 / 20 校验和一致</h5><p>在 prepared / extracting / building / embedding 四个阶段随机注入中断，每次重跑后四个输出文件的联合校验和与不中断基线完全一致。真实子进程 + 真实文件系统；LLM 用桩。<span class="tag real">真实进程</span><span class="tag stub">LLM 桩</span></p></div>
+      <div class="card"><div class="num">EVIDENCE 02</div><h5>写图失败整体回滚</h5><p>真实 Neo4j 5.26：在批次中注入异常，事务回滚后节点计数为 0；重跑成功后才出现完整图。<span class="tag real">真实 Neo4j</span></p></div>
+      <div class="card"><div class="num">EVIDENCE 03</div><h5>索引维度门禁</h5><p>索引 ONLINE、维度 384；把查询向量改成 768 维，读取侧抛 <code>INDEX_DIMENSION_MISMATCH</code>，不返回空结果、不退化成语义噪声。<span class="tag model">真实本地模型</span></p></div>
+    </div>
+
+    <p>模块 2 归档时的全量回归是 52 项（24.931 秒）。这 52 项里有 20 次杀进程、1 次真实回滚、1 次维度不匹配——它们比“能写入”更重要，因为生产环境里最常见的不是“写不进去”，是“写到一半”。</p>
+
+    <div class="note">
+      <span class="label">为什么“可重入”比“快”更重要</span>
+      <p>入库是可以重跑的，问答是不能重跑的。如果一次入库被杀掉后无法回到同一个状态，那么之后所有回答的“证据”都不可信。Manifest、原子写、单事务、校验和，四件事合起来只证明一句话：<strong>同一个输入，永远得到同一个图。</strong></p>
+    </div>
+
+    <div class="src"><b>来源</b> src/storage/graph_builder.py · src/storage/neo4j_client.py · src/storage/lifecycle.py · src/pipeline/ingestion.py · tests/test_module2_contracts.py · tests/real_ingestion_kill_recovery.py · docs/modules/module-02-Manifest2.0与存储主键索引闭环.md</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 05 ══════════════════════════ -->
+<section class="chapter" id="c5">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">05</div>
+      <div>
+        <div class="ch-kicker">Retrieval · 从“找实体”到“找证据链”</div>
+        <h2 class="ch-title">召回：20 道题的考试，旧架构 0.75</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">图建好了，最残酷的考试来了：不是“能不能答”，而是“该找到的那一块，有没有进候选”。这一步没有再靠感觉，而是先建了一个 20 题的检索基准，把旧链路的短板量出来，再决定改什么。</p>
+
+    <h3>先建尺子：20 题、五类问法</h3>
+
+    <p>基准语料是 12 个父块（模拟测井 / 石油工程语料），覆盖砂岩储层、NMR 与 GR 测井、防喷器、电潜泵、酸化、测井电缆与储层分级表。20 道题分成五类，每类都有明确的“金标 chunk”：</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">TYPE 01</div><h5>单跳事实（5 题）</h5><p>“细砂岩原生孔隙发育情况及所属储层类型？”——考实体/块的直接匹配。</p></div>
+      <div class="card"><div class="num">TYPE 02</div><h5>表格与数值（4 题）</h5><p>“Ⅱ类储层的孔隙度范围和渗透率标准是多少？”——考表头与行、数值单位是否被正确召回。</p></div>
+      <div class="card"><div class="num">TYPE 03</div><h5>缩写与代号（4 题）</h5><p>“NMR 测井通过什么谱来反演有效孔隙度？”——考中英混排、缩写与全称的桥接。</p></div>
+      <div class="card"><div class="num">TYPE 04</div><h5>多跳链路（4 题）</h5><p>“T2 截止值所依托的测井方法还能测量哪种储层参数？”——考实体→事实→块的多跳。</p></div>
+      <div class="card"><div class="num">TYPE 05</div><h5>一词多义（3 题）</h5><p>“注水开发后期产出液全为地层水时的饱和度指标是多少？”——考同名不同类的隔离。</p></div>
+      <div class="card"><div class="num">METRIC</div><h5>Recall@5 / @10 / MRR</h5><p>命中率优先，MRR 看“金标排多前”；延迟单独记，不混进质量分。</p></div>
+    </div>
+
+    <p>旧链路在这把尺子上的成绩是：<strong>Recall@5 = 0.75，Recall@10 = 0.75，MRR@10 = 0.6333</strong>。20 题里 5 题完全没把金标块召回来。失败集中得很有规律：表格题、缩写题、多跳题。</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>架构</th><th>Recall@5</th><th>Recall@10</th><th>MRR@10</th><th>平均延迟</th><th>P95</th><th>口径</th></tr></thead>
+        <tbody>
+          <tr><td>旧：实体向量 + 2-hop</td><td class="num">0.7500</td><td class="num">0.7500</td><td class="num">0.6333</td><td class="num">48.65 ms</td><td class="num">61.81 ms</td><td>首轮基准</td></tr>
+          <tr><td>新：双路 + 识别记忆 + PPR</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">0.8583</td><td class="num">143.43 ms</td><td class="num">345.53 ms</td><td>首轮基准</td></tr>
+          <tr><td>旧（模块 6 复测）</td><td class="num">0.7500</td><td class="num">0.7500</td><td class="num">0.6333</td><td class="num">29.16 ms</td><td class="num">34.49 ms</td><td>矩阵优化后复测</td></tr>
+          <tr><td>新（模块 6 复测）</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num"><strong>0.8917</strong></td><td class="num"><strong>6.33 ms</strong></td><td class="num">105.22 ms</td><td>矩阵优化后复测</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tnote">口径：tests/benchmark_module4_retrieval.py；真实 Neo4j + 真实本地 embedding 模型；语料为构造的 12 个父块；LLM 不参与检索评分。两次运行的绝对延迟有机器波动，相对差距稳定。</div>
+
+    <div class="bars">
+      <div class="barrow"><span class="lab">旧 · Recall@10</span><div class="bartrack"><div class="barfill" style="width:75%"></div></div><span class="val">0.750</span></div>
+      <div class="barrow"><span class="lab">新 · Recall@10</span><div class="bartrack"><div class="barfill new" style="width:100%"></div></div><span class="val">1.000</span></div>
+      <div class="barrow"><span class="lab">旧 · MRR@10</span><div class="bartrack"><div class="barfill" style="width:63.3%"></div></div><span class="val">0.633</span></div>
+      <div class="barrow"><span class="lab">新 · MRR@10</span><div class="bartrack"><div class="barfill new" style="width:85.8%"></div></div><span class="val">0.858</span></div>
+      <div class="barrow"><span class="lab">新 · MRR（复测）</span><div class="bartrack"><div class="barfill gold" style="width:89.2%"></div></div><span class="val">0.892</span></div>
+      <div class="legend"><span><i style="background:var(--rust)"></i>旧链路</span><span><i style="background:var(--teal)"></i>新链路</span><span><i style="background:var(--gold)"></i>复测</span></div>
+    </div>
+
+    <h3>为什么旧链路只有 0.75</h3>
+
+    <div class="grid g2">
+      <div class="card"><div class="num">CAUSE 01</div><h5>入口只有实体向量</h5><p>问题里的“孔隙度下限”不一定是一个实体名；它可能是一句话、一个表格列。实体入口找不到，后面走多少跳都没用。</p></div>
+      <div class="card"><div class="num">CAUSE 02</div><h5>2-hop + LIMIT 30 是硬闯</h5><p>从入口实体出发，两跳内所有边都算“相关”，再截断 30 条。枢纽节点（“测井”“砂岩”）一挂就有几十条边，金标路径被噪声挤掉。</p></div>
+      <div class="card"><div class="num">CAUSE 03</div><h5>关键词回退是坏的</h5><p><code>query.split()[0]</code> 在中文里等于“取第一个空格前的整句话”——中文没有空格，回退分支实际从不命中。</p></div>
+      <div class="card"><div class="num">CAUSE 04</div><h5>没有块级/词法通道</h5><p>表格行、代号、精确数字，稠密向量并不擅长；没有 BM25，也没有 chunk 直接召回。重排只作用于三元组，作用面太窄。</p></div>
+    </div>
+
+    <h3>新链路：八步，前四步决定“找得全”，后四步把候选收拢、排准</h3>
+
+    <div class="steps">
+      <div class="step">
+        <h5>查询门禁与改写</h5>
+        <p>先检查索引 ONLINE、维度匹配；再做多轮改写：优先让轻量 LLM 结合最近三轮对话改写成独立问题，失败则回退到“边界安全的规则替换”。规则替换要保护 <code>其它 / 其中 / 应该 / 此时 / 这些</code> 等非指代复合词——旧版会把“其它岩石应该怎么判断”改成“砂岩他岩石应砂岩怎么判断”，这是真实发生过的 bug。</p>
+      </div>
+      <div class="step">
+        <h5>块级双通道：稠密 + BM25</h5>
+        <p>子块 <code>contextual_text</code> 走向量召回；同一批子块走中文 BM25。BM25 的分词是混合的：中文按字二元组 + 单字，英文/代号保留整词并拆连字符，<code>35MPa</code>、<code>API-13B</code>、<code>NMR</code> 都能作为独立词项命中。</p>
+      </div>
+      <div class="step">
+        <h5>事实级双通道</h5>
+        <p>Fact 的 <code>statement</code> 同时走向量与 BM25。很多问题的答案不是“某实体是什么”，而是“某条件下某指标是多少”——这种句子用 fact 命中，比用实体命中更直接。</p>
+      </div>
+      <div class="step">
+        <h5>RRF 融合，而不是分数加权</h5>
+        <p>稠密余弦与 BM25 分数的量纲完全不同，直接加权会被某一侧的尺度绑架。RRF 只看名次：<code>score(d) = Σ 1/(k + rank_i(d))</code>，<code>k=60</code>。两路都排在前面的块自动胜出，单路第一也不会被另一路的低分拖死。</p>
+      </div>
+      <div class="step">
+        <h5>识别记忆：先筛种子，再扩散</h5>
+        <p>PPR 的种子如果本身是噪声，扩散只会把噪声放大。这里借用“海马体再认”的思路：对候选池（最多 16 条）的 fact 做 cross-encoder 打分，sigmoid 到 [0,1]，再用相对阈值（≥ 最高分的 0.55）与绝对阈值（≥ 0.15）双门禁，最多保留 8 条；不熟的种子直接丢掉。</p>
+      </div>
+      <div class="step">
+        <h5>PPR 扩散：软多跳，而不是硬 BFS</h5>
+        <p>在 Entity / Chunk / Fact 构成的异质图上做个性化 PageRank：种子是重启向量，边按类型赋权，转移矩阵按出度归一化。度数归一化让“测井”这种枢纽节点不会把分数全吸走；多路径投票让单条错误边无法决定结果。</p>
+      </div>
+      <div class="step">
+        <h5>Small-to-Big：分数回到父块</h5>
+        <p>PPR 的分数可能落在子块或 fact 上。回填时沿 <code>CHILD_OF</code> / <code>FROM_CHUNK</code> 把分数聚合到父块，同一父块只出现一次；送进重排与生成的是完整段落，不是碎片。</p>
+      </div>
+      <div class="step">
+        <h5>联合重排 + 引用校验</h5>
+        <p>Cross-Encoder 的输入不是“query vs 单段”，而是 <code>query + path_text + evidence_text</code> 的联合串，让模型同时看到“路径关系”和“原文证据”。生成后做段落级引用校验：每段至少一个已知 chunk_id，编造 ID 或整段无引用都返回 <code>CITATION_MISSING</code>，不把答案放出去。</p>
+      </div>
+    </div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 470" role="img" aria-label="PPR 在异质图上的扩散路径">
+        <text x="30" y="26" class="s-mono">FIG. 05 — PPR 的一次扩散：从种子事实走到金标块，同时被 50 条枢纽噪音包围</text>
+
+        <rect x="46" y="62" width="122" height="52" class="s-box-a"/>
+        <text x="58" y="84" class="s-mono">fact:f_seed</text>
+        <text x="58" y="100" class="s-mono">seed · 1.0</text>
+
+        <rect x="206" y="62" width="118" height="52" class="s-box-b"/>
+        <text x="218" y="84" class="s-mono">entity:NMR</text>
+        <text x="218" y="100" class="s-mono">测井方法</text>
+
+        <rect x="372" y="62" width="140" height="52" class="s-box-b"/>
+        <text x="384" y="84" class="s-mono">entity:核磁共振测井</text>
+        <text x="384" y="100" class="s-mono">canonical</text>
+
+        <rect x="560" y="62" width="130" height="52" class="s-box-a"/>
+        <text x="572" y="84" class="s-mono">fact:f_target</text>
+        <text x="572" y="100" class="s-mono">断言</text>
+
+        <rect x="738" y="54" width="196" height="68" class="s-box-t"/>
+        <text x="752" y="76" class="s-ttl-s">chunk:gold</text>
+        <text x="752" y="94" class="s-mono">金标父块 · 回填原文</text>
+        <text x="752" y="112" class="s-mono">score 0.62</text>
+
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="168" y1="88" x2="200" y2="88"/>
+          <line x1="512" y1="88" x2="554" y2="88"/>
+          <line x1="690" y1="88" x2="732" y2="88"/>
+        </g>
+        <line x1="324" y1="88" x2="366" y2="88" class="s-dash-t" marker-end="url(#arrow-t)"/>
+        <text x="300" y="126" class="s-mono" fill="#0f6b60">SYNONYM_OF 0.95</text>
+
+        <rect x="46" y="190" width="122" height="48" class="s-box"/>
+        <text x="58" y="212" class="s-mono">chunk:seed</text>
+        <text x="58" y="228" class="s-mono">证据块</text>
+        <line x1="108" y1="190" x2="250" y2="118" class="s-line-soft" marker-end="url(#arrow)"/>
+
+        <rect x="206" y="330" width="126" height="52" class="s-box"/>
+        <text x="218" y="352" class="s-mono">entity:测井</text>
+        <text x="218" y="368" class="s-mono">hub · 度数 50+</text>
+
+        <g>
+          <rect x="376" y="330" width="74" height="34" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="384" y="351" class="s-mono">noise_1</text>
+          <rect x="466" y="330" width="74" height="34" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="474" y="351" class="s-mono">noise_2</text>
+          <rect x="556" y="330" width="74" height="34" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="564" y="351" class="s-mono">noise_3</text>
+          <rect x="646" y="330" width="74" height="34" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="654" y="351" class="s-mono">noise_…</text>
+          <rect x="736" y="330" width="74" height="34" fill="#f1ebdf" stroke="#d9d1c2"/>
+          <text x="744" y="351" class="s-mono">noise_50</text>
+        </g>
+        <g class="s-line-soft">
+          <line x1="332" y1="340" x2="370" y2="347"/>
+          <line x1="332" y1="350" x2="460" y2="347"/>
+          <line x1="332" y1="360" x2="550" y2="347"/>
+          <line x1="332" y1="370" x2="640" y2="347"/>
+          <line x1="332" y1="380" x2="730" y2="347"/>
+        </g>
+        <line x1="268" y1="330" x2="430" y2="118" stroke="#d9d1c2" stroke-width="1" stroke-dasharray="3 5" fill="none"/>
+        <text x="376" y="318" class="s-mono">50 条无关边 · 出度归一化把质量摊薄</text>
+
+        <text x="46" y="134" class="s-mono">seed</text>
+        <text x="46" y="418" class="s-mono">转移：M[i][j] = w(j→i) / Σ_k w(j→k)；悬挂节点质量回灌重启向量</text>
+        <text x="46" y="438" class="s-mono">p ← α M p + (1 − α) v，α = 0.55，max_iter = 30，tol = 1e-6</text>
+        <text x="46" y="458" class="s-mono" fill="#b0431f">测试断言：gold 排第 1，且分数 &gt; noise_0 的 3 倍；单次 PPR &lt; 50 ms</text>
+      </svg>
+      <figcaption><span class="fno">FIG.05</span>PPR 的价值不在“能走更远”，而在“多走几条路再投票”。度数归一化压制枢纽，重启向量保证不漂走；同义边让“NMR”与“核磁共振测井”在同一次扩散里被当成一个概念。</figcaption>
+    </figure>
+
+    <h3>原理：为什么是 RRF、BM25 与 PPR</h3>
+
+    <div class="deep">
+      <h4>RRF：只信名次，不信分数</h4>
+      <p>稠密检索的余弦分数在 0~1 之间，BM25 的分数可能是 12.7 也可能是 3.2，量纲和分布都不同。任何线性加权都要先做归一化，而归一化本身就会被长尾分布扭曲。RRF 放弃分数，只取名次：</p>
+      <div class="formula">score(d) = Σ<sub>i</sub> 1 / (k + rank<sub>i</sub>(d)) &nbsp;&nbsp; <span>k = 60</span></div>
+      <p>一个文档在两路都排第 2，得分约 2/62；只在单路排第 1，得分 1/61。前者略高——这就是“共识优先”。它不完美，但极其稳健，特别适合“稠密 + 词法”这种异构通道。</p>
+
+      <h4>BM25：为什么中文不能直接 split</h4>
+      <p>Okapi BM25 的核心是“词频饱和 + 文档长度归一化”：</p>
+      <div class="formula">score = Σ<sub>t</sub> idf(t) · f(t,d)(k<sub>1</sub>+1) / (f(t,d) + k<sub>1</sub>(1 − b + b|d|/avgdl))</div>
+      <p>参数 <code>k1=1.5</code>、<code>b=0.75</code>。中文没有空格，<code>split()</code> 得到的是整句；所以这里用混合分词：中文按二元组（“孔隙”“隙度”）加单字兜底，英文/代号按整词并拆连字符（<code>API-13B</code> → <code>api</code> / <code>13b</code> / <code>api-13b</code>）。这套分词让“35MPa”“NMR”“API-13B”在测试里都能精确命中金标块。</p>
+
+      <h4>PPR：为什么不是 BFS</h4>
+      <p>BFS 是硬遍历：只要一条边在，整条路径就进候选；一个枢纽节点能把几十条噪声边全部带进来。PPR 是软扩散：分数按出度摊薄，多路径投票，错误边的权重会被大量正确边稀释。公式：</p>
+      <div class="formula">p = α M p + (1 − α) v &nbsp;&nbsp; <span>α = 0.55</span></div>
+      <p><code>v</code> 是种子分布（重启向量），<code>M</code> 是按出度归一化的转移矩阵。每轮把“留在当前节点”的概率质量按边分出去，再按 <code>1−α</code> 的比例拉回种子。收敛后，分数高的节点 = “从种子出发，最容易走到的证据”。</p>
+      <p>工程上还有两个细节：悬挂节点（没有出边）的质量不能凭空消失，要回灌到重启向量；迭代用 <code>max_iter=30</code>、<code>tol=1e-6</code>，并给节点数设上限（当前 2 万），避免一次查询把内存打满。</p>
+    </div>
+
+    <h3>实验：三个“抗噪”断言</h3>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>测试</th><th>构造</th><th>断言</th><th>结果</th></tr></thead>
+        <tbody>
+          <tr><td>三跳 + 同义桥 + 50 条枢纽噪声</td><td><code>f_seed → NMR → 核磁共振测井 → f_target → chunk_gold</code>；hub 挂 50 条 noise 边</td><td>gold 排第 1；分数 &gt; noise×3；耗时 &lt; 50 ms</td><td class="mono">PASS</td></tr>
+          <tr><td>识别记忆剔除伪事实</td><td>真事实 rrf 0.032；噪声事实 rrf 0.008（“办公室砂岩装饰材料报价单”）</td><td>cross-encoder 打分 3.0 / −4.0；只保留真事实</td><td class="mono">PASS</td></tr>
+          <tr><td>一词多义隔离</td><td>油层事实与油层块 vs 水层事实与水层块，共享“砂岩”实体</td><td>油层块分数 &gt; 水层块×10</td><td class="mono">PASS</td></tr>
+          <tr><td>中英混合 BM25</td><td>“35MPa 高压防喷器 API-13B NMR 孔隙度” vs 两条噪声块</td><td>金标块排第 1；<code>tokenize("API-13B")</code> 含 <code>api-13b</code></td><td class="mono">PASS</td></tr>
+          <tr><td>段落级引用</td><td>两段都有引用 / 第二段缺失 / 编造 <code>fake_id</code></td><td>前两者放行，第三者抛 <code>CITATION_MISSING</code></td><td class="mono">PASS</td></tr>
+          <tr><td>指代边界</td><td>“其它岩石应该怎么判断？” / “它有什么测井特征？”</td><td>前者原样不动；后者替换为“砂岩”</td><td class="mono">PASS</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tnote">口径：tests/test_module4_contracts.py；PPR/BM25/引用为纯逻辑测试；20 题基准为真实 Neo4j + 真实本地 embedding（见上表）。</div>
+
+    <p><span class="tag synth">合成语料</span>这些断言证明的是“抗噪机制有效”，不证明“在任意真实图上都有效”。尤其是 PPR 的边权（类型权重、同义边 0.95）仍是手工设定，没有用评测集做网格搜索。</p>
+
+    <h3>一个具体案例：NMR 与核磁共振测井</h3>
+
+    <p>Doc A 讲“核磁共振测井通过 T2 谱测量砂岩有效孔隙度”，Doc B 讲“现场解释中 NMR 设定 T2 截止值 33ms”。问：“NMR 测井的 T2 截止值怎么用于砂岩流体划分？”</p>
+
+    <p>归档里的多跳案例显示，旧链路在第一步就漏召回：“NMR”与“核磁共振测井”没有桥，Doc A 的方法定义带不出来；即使命中 Doc B，回答也只能复述 33ms，说不清“为什么是 33ms、测的是什么”。新链路先在 fact 层命中 Doc B 的“NMR 设定 T2 截止值 33ms”，再经 <code>SYNONYM_OF</code> 走到“核磁共振测井”，沿 <code>INVOLVES</code> 命中 Doc A 的“T2 谱测量孔隙度”，最后沿 <code>FROM_CHUNK → CHILD_OF</code> 回填两个父块。上下文里同时有“33ms”和“T2 谱测孔隙度”，引用两个 chunk。</p>
+
+    <p>这条链不是“更长的 BFS”，而是<strong>两条文档的断言被同义边接上了</strong>。同义边不通，跨文档就永远是两座岛。</p>
+
+    <h3>代价与还没解决的问题</h3>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">COST 01</div><h5>首轮延迟变高</h5><p>首轮基准平均 143.43 ms、P95 345.53 ms，比旧的 48.65 / 61.81 慢。这是“质量优先”的代价；第 07 章用内存矩阵把单查询基准压回平均 6.33 ms / P95 105.22 ms（不是 20 并发场景）。</p></div>
+      <div class="card"><div class="num">COST 02</div><h5>重排器曾是英文模型</h5><p>第一轮默认 <code>ms-marco-MiniLM-L-6-v2</code> 是英文语料训练的，联合输入的代码路径已接好，但中文相关性排序没有换模型验证。09 章 P1-01 换成真实本地 <code>BAAI/bge-reranker-base</code>，加 CJK 失配护栏与 INT8 微批；接上真实重排后，20 并发 P95 从 685 ms（降级路径）升到 2433.5 ms，仍在 2500 ms SLO 内，余量只剩 66.5 ms。</p></div>
+      <div class="card"><div class="num">COST 03</div><h5>20 题不是 100 题</h5><p>20 题能证明“机制有效”，不能证明“统计显著”。没有 RAGAS faithfulness、没有 100 题黄金集、没有跨文档大规模评测。</p></div>
+    </div>
+
+    <div class="src"><b>来源</b> src/retrieval/hybrid_search.py · src/retrieval/bm25.py · src/retrieval/ppr_engine.py · src/retrieval/reranker.py · src/pipeline/query.py · src/pipeline/conversation.py · tests/benchmark_module4_retrieval.py · tests/test_module4_contracts.py · docs/modules/module-04-HippoRAG2双路索引与PPR检索引擎.md</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 06 ══════════════════════════ -->
+<section class="chapter" id="c6">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">06</div>
+      <div>
+        <div class="ch-kicker">Entity resolution &amp; lifecycle · 不合并的艺术</div>
+        <h2 class="ch-title">消歧：同一个东西两种叫法，同一个名字两种东西</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">文档一变多，图谱就会长出两种病：同一个概念被叫成好几个名字（NMR / 核磁共振测井 / 核磁测井），同一个名字指好几个概念（砂岩 / 砂岩储层类型）。旧代码有两套做法：默认路径是 <code>dict[name]</code> 覆盖，另有一条物理合并接口，但已经用报错禁用。前者让多义词直接消失，后者一旦启用就不可逆。</p>
+
+    <h3>旧做法：dict 覆盖 + 一条走不通的合并路</h3>
+
+    <p>旧版先用 <code>dict[name]</code> 做单文档实体去重（同名只留最后一个），再对全图跑 <code>O(N²)</code> 向量相似度粗聚类、词频子串统计与 LLM 三分类建议；物理合并接口 <code>merge_aliases()</code> 已直接报错禁用。也就是说：能覆盖的覆盖了，该连的没连上。</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">雷 01</div><h5>多义词被压扁</h5><p><code>dict[name]</code> 让“砂岩（岩石）”与“砂岩（储层类型）”只留一个；岩性关系和储层分级关系混在同一个节点上，PPR 无论怎么走都会串味。</p></div>
+      <div class="card"><div class="num">雷 02</div><h5>跨文档变孤岛</h5><p>不合并时，“NMR”和“核磁共振测井”各在各的文档里，两条证据链永远接不上；多跳题直接断。<code>merge_aliases()</code> 又被禁用，等于没有桥。</p></div>
+      <div class="card"><div class="num">雷 03</div><h5>一启用合并就不可逆</h5><p>合并后，某条边属于 Doc A 还是 Doc B 已经分不清。删一份文档时，要么误删别人的证据，要么留下悬空边。</p></div>
+    </div>
+
+    <p>第三颗雷最致命：它让“文档生命周期”无法实现。你不能既做物理合并，又声称“删除一份文档只回收它自己的数据”。</p>
+
+    <h3>改造：同义边，而不是合并节点</h3>
+
+    <p>新模型把“它们是一个东西”表达成一条边：<code>(a)-[:SYNONYM_OF {weight, method, run_id}]->(b)</code>。两个实体仍然各自保留自己的事实、块和关系；检索时把这条边当成“可以跳过去的桥”，而不是“把两个节点焊死”。</p>
+
+    <div class="steps">
+      <div class="step">
+        <h5>候选只在同类型内产生</h5>
+        <p>“砂岩/岩石”和“砂岩/储层类型”永远不会成为同义候选，因为类型不同。跨类型相似度再高也只记“疑似”，不生成边。这一步先把“同名不同类”的多义风险掐掉。</p>
+      </div>
+      <div class="step">
+        <h5>三路判定：字典 → 向量 → LLM</h5>
+        <p>缩写/别名走领域字典，权重 0.98（<code>NMR → 核磁共振测井</code>）；向量相似度 ≥0.88 且不是上下位关系，生成边；0.72–0.88 的灰区交给 LLM 四分类（<code>same_entity / is_a / distinct / abstain</code>）；LLM 失败或置信度低，<code>abstain</code>，不生成边。</p>
+      </div>
+      <div class="step">
+        <h5>拒绝链式合并</h5>
+        <p>A~B、B~C 不代表 A~C。每对候选独立判定；不做传递闭包，不把同义边当并查集。否则一条灰区误判会顺着链把半个图谱连成一坨。</p>
+      </div>
+      <div class="step">
+        <h5>可回滚的运行记录</h5>
+        <p>每条边带 <code>run_id</code> 与 <code>method</code>；<code>rollback_run(run_id)</code> 可以精确删掉某次判定生成的所有边，不影响此前的人工边。</p>
+      </div>
+      <div class="step">
+        <h5>一词多义告警：只告警，不自动拆</h5>
+        <p>同名同类型、定义向量相似度 &lt;0.45 的实体，记一条 <code>keep_separate_contexts</code> 告警，提示“这是两个语境下的同名概念”。注意：这是告警，不是自动拆分——当前 <code>entity_id</code> 由 <code>type + name</code> 生成，同名同类仍会落到同一个节点，属于已知边界；真正隔离靠 Fact/Chunk 的语境，而不是靠节点分裂。</p>
+      </div>
+      <div class="step">
+        <h5>生命周期 GC：删文档，不删共享实体</h5>
+        <p>删除一个 <code>document_id</code> 时，在一个事务里回收它的 chunk、fact、关系与只属于它的实体；被多份文档共享的实体保留，只删它指向该文档的边。删除后跑完整性审计：悬空边、孤儿块、孤儿事实都必须是 0。</p>
+      </div>
+    </div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 400" role="img" aria-label="物理合并与同义边的对比">
+        <text x="30" y="26" class="s-mono">FIG. 06 — 合并会丢失“证据属于谁”，同义边不会</text>
+
+        <rect x="20" y="40" width="460" height="330" fill="rgba(176,67,31,.035)" stroke="rgba(176,67,31,.28)"/>
+        <text x="36" y="66" class="s-ttl-s" fill="#b0431f">物理合并 · 被否决</text>
+        <text x="36" y="86" class="s-mono">删 Doc A 时，无法分辨哪条边属于谁</text>
+
+        <rect x="54" y="116" width="140" height="56" class="s-box"/>
+        <text x="66" y="138" class="s-mono">核磁共振测井</text>
+        <text x="66" y="156" class="s-mono">Doc A · 3 条边</text>
+        <rect x="54" y="228" width="140" height="56" class="s-box"/>
+        <text x="66" y="250" class="s-mono">NMR</text>
+        <text x="66" y="268" class="s-mono">Doc B · 2 条边</text>
+
+        <line x1="194" y1="144" x2="286" y2="188" class="s-line" marker-end="url(#arrow)"/>
+        <line x1="194" y1="256" x2="286" y2="212" class="s-line" marker-end="url(#arrow)"/>
+        <rect x="290" y="170" width="120" height="60" class="s-box-a"/>
+        <text x="302" y="194" class="s-mono">合并节点</text>
+        <text x="302" y="212" class="s-mono">5 条边 · 来源不明</text>
+
+        <g stroke="#b0431f" stroke-width="2">
+          <line x1="392" y1="78" x2="420" y2="106"/>
+          <line x1="420" y1="78" x2="392" y2="106"/>
+        </g>
+        <text x="36" y="330" class="s-mono" fill="#b0431f">删除 / 回滚 / 换模型，全部不可逆</text>
+
+        <rect x="510" y="40" width="470" height="330" fill="rgba(15,107,96,.035)" stroke="rgba(15,107,96,.28)"/>
+        <text x="526" y="66" class="s-ttl-s" fill="#0f6b60">保持两节点 + 同义边 · 采用</text>
+        <text x="526" y="86" class="s-mono">各留各的证据，桥只在检索时过</text>
+
+        <rect x="544" y="112" width="150" height="58" class="s-box-t"/>
+        <text x="556" y="134" class="s-mono">核磁共振测井</text>
+        <text x="556" y="152" class="s-mono">Doc A · 3 条边</text>
+        <rect x="544" y="226" width="150" height="58" class="s-box-t"/>
+        <text x="556" y="248" class="s-mono">NMR</text>
+        <text x="556" y="266" class="s-mono">Doc B · 2 条边</text>
+
+        <line x1="619" y1="170" x2="619" y2="220" stroke="#0f6b60" stroke-width="1.4" stroke-dasharray="4 4" marker-start="url(#arrow-t)" marker-end="url(#arrow-t)"/>
+        <text x="630" y="198" class="s-mono" fill="#0f6b60">SYNONYM_OF · 0.95</text>
+        <text x="630" y="214" class="s-mono" fill="#0f6b60">method = dict</text>
+
+        <g stroke="#0f6b60" stroke-width="2">
+          <line x1="898" y1="90" x2="906" y2="98"/>
+          <line x1="906" y1="98" x2="920" y2="78"/>
+        </g>
+        <text x="526" y="330" class="s-mono" fill="#0f6b60">删 Doc A：只回收左节点的边，右节点与 Doc B 完好</text>
+
+        <text x="30" y="392" class="s-mono">边权 = 判定置信度；method ∈ {dict, vector, llm}；run_id 支持精确回滚；不做传递闭包</text>
+      </svg>
+      <figcaption><span class="fno">FIG.06</span>同义边是可逆的“桥”，不是不可逆的“焊”。它让跨文档证据链成立，同时保留每条事实的归属，删除与回滚才有意义。</figcaption>
+    </figure>
+
+    <h3>实验：30 对标注集，与“这只是受控测试”</h3>
+
+    <p>模块 5 建了 30 对标注集：15 对真同义（含缩写、全称、顺序颠倒），15 对强干扰负样本（跨类型、上下位、同类异物、链式陷阱）。判定逻辑在受控向量与受控 LLM 下运行，结果：<strong>Precision ≥ 0.95、Recall ≥ 0.92、跨类型误连 0、链式误连 0</strong>。</p>
+
+    <div class="note warn">
+      <span class="label">必须说清楚的口径</span>
+      <p>这 30 对实验用的是<strong>构造向量 + mock LLM</strong>，验证的是“分桶阈值、四分类决策、链式拒绝”这套逻辑，不是真实语料上的统计精度。真实语料的 precision 需要 200 对人工标注 + 真实模型才能量；目前没有做。</p>
+    </div>
+
+    <div class="grid g2">
+      <div class="card"><div class="num">REAL 01</div><h5>真实 Neo4j 上的同义桥</h5><p>Doc A“核磁共振测井测量砂岩孔隙度” + Doc B“NMR 设定 T2 截止值 33ms”，字典边 <code>NMR→核磁共振测井</code> 写入后 <code>SYNONYM_OF</code> 计数 = 1；查询同时命中 <code>chunk_b1</code> 与 <code>chunk_a1</code>。<span class="tag real">真实 Neo4j</span><span class="tag model">本地模型</span></p></div>
+      <div class="card"><div class="num">REAL 02</div><h5>删除后的完整性审计</h5><p>删除 Doc A：<code>deleted_chunks=1 / deleted_facts=1 / deleted_relations=1 / updated_relations=0 / deleted_orphan_entities=1</code>；审计 <code>dangling_edges=0 / orphan_chunks=0 / orphan_facts=0</code>。<span class="tag real">真实 Neo4j</span></p></div>
+    </div>
+
+    <p>模块 5 归档时全量回归 70 项（28.730 秒）。其中“顺序不变性”测试值得单独提：把 A→B 的候选对反过来测 B→A，判定结果必须一致；否则同义边会变成“谁先跑谁赢”的随机过程。</p>
+
+    <h3>案例：三周后删掉一份规范</h3>
+
+    <p>第 1 周入库 Doc A（测井原理），第 2 周入库 Doc B（现场规范），第 3 周 Doc A 被新版替代要删除。旧版物理合并会把“核磁共振测井 / NMR”焊成一个节点，删除时只能二选一：要么删掉 Doc B 的证据，要么留下指向已删文档的悬空边。新版只回收 Doc A 的 chunk、fact、relation 和“只属于 Doc A”的实体；共享实体保留，Doc B 的 33ms 证据完好。</p>
+
+    <p>这就是“不合并”的真正收益：不是更“优雅”，而是让删除、回滚、换模型这些运维动作变得可执行。</p>
+
+    <div class="src"><b>来源</b> src/resolution/synonym_engine.py · src/resolution/llm_disambiguator.py · src/storage/lifecycle.py · tests/test_module5_contracts.py · tests/real_module5_neo4j_acceptance.py · docs/modules/module-05-非破坏性同义边与文档生命周期GC.md</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 07 ══════════════════════════ -->
+<section class="chapter" id="c7">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">07</div>
+      <div>
+        <div class="ch-kicker">Serving · 性能问题经常不在你以为的地方</div>
+        <h2 class="ch-title">服务化：20 个人同时提问，第一轮把 P95 压到 685 毫秒</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">最后一个模块不是算法，是“被人同时使用”。场景很具体：周一早上 9 点，20 位工程师同时打开问答页，问的是同一批文档、不同的问题。算法再准，如果第 20 个人要等 3 秒，这套系统就不算交付。</p>
+
+    <div class="note warn">
+      <span class="label">先划清时间线</span>
+      <p>这一章是 2026-11-26 的第一轮服务层体检：为了先把 Web / 索引 / 锁的瓶颈量出来，Reranker 走的是降级路径，所以 <strong>685 ms 是“服务层成绩”，不是最终端到端成绩</strong>。11-27 接上真实中文 <code>bge-reranker-base</code> 后，20 并发 P95 是 2433.5 ms——仍在 2500 ms SLO 内，但余量只剩 66.5 ms。685 的意义，是证明“瓶颈不在算力，而在重复与排队”；真实重排的账单见 09 章。</p>
+    </div>
+
+    <h3>旧 Web 层：每个请求都重新造一台机器</h3>
+
+    <p>旧实现里，每次 <code>/api/ask</code> 都现场构造一个 <code>QueryPipeline</code>：加载 embedding 模型、加载 reranker、建 Neo4j driver、检查向量索引。模型加载是秒级的；更糟的是，<code>SessionManager</code> 外面套了一把全局锁，整个 <code>ask()</code> 期间独占。20 个请求不是“并发”，是“排队”。</p>
+
+    <p>实测的两个数字很难看：<strong>P95 = 3014.34 ms</strong>，而 SLO 是 2500 ms；20 个请求里，向量索引检查这一项就贡献了明显的尖峰。于是先做性能剖析，而不是先调参。</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="num">KILLER 01</div><h5>向量索引的 6 次往返</h5><p>每个请求都要查三层索引的 ONLINE 状态与维度，6 次 Neo4j 往返；20 个请求 = 120 次。单次不慢，叠在锁里就成了尖峰：<code>vec_f</code> 峰值 2196.0 ms。</p></div>
+      <div class="card"><div class="num">KILLER 02</div><h5>Windows 上的 localhost 解析</h5><p><code>bolt://localhost:7687</code> 优先解析 <code>::1</code>，但 Neo4j 只监听 IPv4。每次连接先等约 2 秒超时，再回落 IPv4——<code>~2050 ms</code> 就这么来的。</p></div>
+      <div class="card"><div class="num">KILLER 03</div><h5>SQLite 里塞上传原文</h5><p>任务表把上传文档的完整原文写成 TEXT 大字段，长文档 + 并发写加剧锁竞争。上传原文不是业务元数据，应该落盘成文件，数据库只留引用。<span class="tag real">代码已改</span></p></div>
+    </div>
+
+    <p>这三个问题有一个共同点：<strong>它们都不在“检索算法”里</strong>。如果只盯着 PPR 和 reranker 调参，永远修不好 3 秒的 P95。性能优化的第一原则是先把时间花在哪里量出来，再决定改哪里。</p>
+
+    <h3>改造：单例、分片锁、快照矩阵、IPv4</h3>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>问题</th><th>改法</th><th>关键实现</th><th>效果</th></tr></thead>
+        <tbody>
+          <tr><td>每请求重建 pipeline</td><td>进程级单例 + 显式失效</td><td>第一轮签名键 = <code>(QueryPipeline 类, create_llm, 配置路径)</code>；09 章补成完整 <code>config_hash</code>，配置变更自动重建</td><td class="mono">pipeline_inits = 1</td></tr>
+          <tr><td>全局会话锁</td><td>按 session_id 分片锁</td><td>第一轮按会话分片；09 章把锁缩到“读历史 / 写历史”，<code>pipeline.ask()</code> 全程无锁</td><td class="mono">20 路真并发</td></tr>
+          <tr><td>索引状态 6 次往返</td><td>单次批量检查 + 进程内缓存</td><td>启动时验一次；写操作 bump <code>graph_version</code>，读侧按版本失效；三路召回改走内存快照</td><td class="mono">120 次 → 0 次 IO</td></tr>
+          <tr><td>PPR 每次构图</td><td>图拓扑快照 + 稀疏矩阵</td><td>CSR + 度数向量，BLAS 做 <code>M p</code>；写操作递增版本，快照懒重建</td><td class="mono">6.33 ms（单查询基准）</td></tr>
+          <tr><td>查询重复编码</td><td>单次 encode + LRU</td><td>一次查询只编码一次；相同问题命中 256 条 LRU</td><td class="mono">省一次前向</td></tr>
+          <tr><td>IPv6 超时</td><td>本地 IPv4 直连</td><td>50 ms 探通 <code>127.0.0.1</code> 且 <code>::1</code> 不通时，直接把 URI 改写为 IPv4</td><td class="mono">~2050 → ~0 ms</td></tr>
+          <tr><td>SQLite 膨胀</td><td>WAL + 原文外置</td><td>第一轮上传原文写 <code>DATA/uploads/{job_id}.txt</code>；09 章把 <code>chat_turns.result</code> 也外置到 <code>DATA/turns/</code>，SQLite 只留 &lt;512 B 摘要</td><td class="mono">大字段移出数据库</td></tr>
+          <tr><td>没有探针/流式</td><td><code>/healthz</code> + <code>/readyz</code> + SSE</td><td>readyz 检查 Neo4j 与索引维度；<code>/api/ask/stream</code> 发 <code>meta → sources → delta → done</code> 事件，09 章改为真流式</td><td class="mono">可观测</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tnote">第一轮留下的三处半步——签名键不全、锁把检索也包住、答案仍内联在 SQLite——已在 09 章 P1-06 修复。这里保留第一轮的实现，是为了看清“先跑通、再收紧”的顺序，而不是把当时的权宜之计写成终局。</div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 420" role="img" aria-label="全局锁与单例分片锁的并发对比">
+        <text x="30" y="26" class="s-mono">FIG. 07 — 第一轮降级路径：同一批 20 个请求，两种排队方式</text>
+
+        <rect x="20" y="42" width="466" height="300" fill="rgba(176,67,31,.03)" stroke="rgba(176,67,31,.22)"/>
+        <text x="36" y="68" class="s-ttl-s" fill="#b0431f">旧：全局锁 + 每请求重建</text>
+        <text x="36" y="86" class="s-mono">20 个请求串成一条队</text>
+
+        <g fill="#b0431f">
+          <circle cx="52" cy="120" r="5"/><circle cx="52" cy="146" r="5"/><circle cx="52" cy="172" r="5"/><circle cx="52" cy="198" r="5"/><circle cx="52" cy="224" r="5"/>
+        </g>
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="60" y1="120" x2="128" y2="120"/>
+          <line x1="60" y1="146" x2="128" y2="146"/>
+          <line x1="60" y1="172" x2="128" y2="172"/>
+          <line x1="60" y1="198" x2="128" y2="198"/>
+          <line x1="60" y1="224" x2="128" y2="224"/>
+        </g>
+        <rect x="134" y="104" width="28" height="140" fill="rgba(176,67,31,.85)"/>
+        <text x="138" y="176" class="s-mono" fill="#fffdf7" transform="rotate(-90 138 176)">LOCK</text>
+        <rect x="186" y="104" width="112" height="140" class="s-box"/>
+        <text x="198" y="160" class="s-mono">串行排队</text>
+        <text x="198" y="178" class="s-mono">× 20</text>
+        <rect x="322" y="120" width="140" height="108" class="s-box-a"/>
+        <text x="334" y="148" class="s-mono">每次 ask 重建</text>
+        <text x="334" y="166" class="s-mono">模型 / driver</text>
+        <text x="334" y="184" class="s-mono">6 次索引往返</text>
+        <text x="334" y="212" class="s-mono" fill="#b0431f">P95 3014 ms</text>
+        <text x="36" y="270" class="s-mono">vec_f 峰值 2196 ms</text>
+        <text x="36" y="290" class="s-mono">IPv6 回落 ~2050 ms</text>
+
+        <rect x="514" y="42" width="466" height="300" fill="rgba(15,107,96,.03)" stroke="rgba(15,107,96,.22)"/>
+        <text x="530" y="68" class="s-ttl-s" fill="#0f6b60">新：单例 + 分片锁 + 快照</text>
+        <text x="530" y="86" class="s-mono">20 个请求真正并行</text>
+
+        <g fill="#0f6b60">
+          <circle cx="546" cy="120" r="5"/><circle cx="546" cy="146" r="5"/><circle cx="546" cy="172" r="5"/><circle cx="546" cy="198" r="5"/><circle cx="546" cy="224" r="5"/>
+        </g>
+        <g class="s-line" marker-end="url(#arrow)">
+          <line x1="554" y1="120" x2="620" y2="112"/>
+          <line x1="554" y1="146" x2="620" y2="150"/>
+          <line x1="554" y1="172" x2="620" y2="190"/>
+          <line x1="554" y1="198" x2="620" y2="228"/>
+          <line x1="554" y1="224" x2="620" y2="262"/>
+        </g>
+        <g>
+          <rect x="626" y="100" width="34" height="18" class="s-box-t"/><rect x="626" y="140" width="34" height="18" class="s-box-t"/><rect x="626" y="180" width="34" height="18" class="s-box-t"/><rect x="626" y="220" width="34" height="18" class="s-box-t"/><rect x="626" y="260" width="34" height="18" class="s-box-t"/>
+        </g>
+        <text x="666" y="94" class="s-mono">5 把会话锁</text>
+        <text x="666" y="110" class="s-mono">同会话串行</text>
+        <text x="666" y="126" class="s-mono">跨会话并行</text>
+
+        <rect x="728" y="118" width="230" height="112" class="s-box-t"/>
+        <text x="740" y="144" class="s-mono">QueryPipeline 单例</text>
+        <text x="740" y="162" class="s-mono">pipeline_inits = 1</text>
+        <text x="740" y="180" class="s-mono">快照 CSR + BLAS</text>
+        <text x="740" y="198" class="s-mono">索引版本缓存</text>
+        <text x="740" y="224" class="s-mono" fill="#0f6b60">P95 685.1 ms</text>
+
+        <text x="530" y="270" class="s-mono">20 并发 wall 734.6 ms</text>
+        <text x="530" y="290" class="s-mono">错误率 0% · P95 = 685.1 ms</text>
+
+        <text x="30" y="376" class="s-mono">SLO：P95 &lt; 2500 ms。第一轮降级路径：旧 3014.34 ms → 685.1 ms；真实 Reranker 的 2433.5 ms 见 09 章。</text>
+        <text x="30" y="398" class="s-mono" fill="#6f685c">口径：第一轮 Gate B，真实 Neo4j 5.26 + 真实本地模型；进程内 20 线程（TestClient），不是跨网络压测。</text>
+      </svg>
+      <figcaption><span class="fno">FIG.07</span>第一轮降级路径的并发体检：并发不是一个“加机器”的问题，先把“每个请求都在重复做什么”找出来，能共享的共享（单例、快照、索引状态），必须隔离的隔离（会话锁分片）。真实中文 Reranker 接上后的 2433.5 ms 见 09 章。</figcaption>
+    </figure>
+
+    <h3>第一轮 Gate B：一份可复核的验收单</h3>
+
+    <p>模块 6 的验收不只看延迟，还看“这套服务能不能被运维信任”。脚本 <code>tests/gate_b_final_acceptance.py</code> 用真实 Neo4j、真实本地模型、20 个并发线程跑完一整套动作：探针、SSE、压测、API 删除与 GC 审计。</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>检查</th><th>动作</th><th>结果</th></tr></thead>
+        <tbody>
+          <tr><td><code>/healthz</code></td><td>进程存活探针</td><td class="mono">200 PASS</td></tr>
+          <tr><td><code>/readyz</code></td><td>Neo4j 可读、向量索引 ONLINE、维度 384</td><td class="mono">PASS · vector_index = 384</td></tr>
+          <tr><td><code>/api/ask/stream</code></td><td>SSE 事件流</td><td class="mono">meta → sources → delta×2 → done PASS</td></tr>
+          <tr><td>20 并发</td><td>20 个独立 session 同时提问（第一轮降级路径）</td><td class="mono">wall 734.6 ms / p95 685.1 ms / error 0%</td></tr>
+          <tr><td>单例复用</td><td>统计 <code>QueryPipeline.__init__</code> 调用次数</td><td class="mono">pipeline_inits = 1</td></tr>
+          <tr><td>API 删除 + GC</td><td><code>DELETE /api/documents/doc_A</code> 后审计</td><td class="mono">chunks 1 / facts 1 / relations 1 / orphan 1；integrity 全 0</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note">
+      <span class="label">性能叙事里的两段延迟</span>
+      <p>这里有三组数，不能混着读：首轮单查询基准 143 ms 平均 / 345 ms P95；模块 6 单查询基准 6.33 / 105.22 ms；第一轮 20 并发 Gate B 是 685.1 ms P95。前两组是同一套 20 题、同一条链路，只差图快照优化；第三组是 20 个请求同时在跑，但 Reranker 走降级路径。09 章接上真实中文 Reranker 后是第四组：<strong>2433.5 ms P95</strong>，仍在 2500 ms SLO 内。先证明“找得全”，再证明“单查询快”，最后证明“真实重排下并发不塌”——顺序不能反过来，先追延迟很容易把召回优化掉。</p>
+    </div>
+
+    <div class="note warn">
+      <span class="label">Gate B 没覆盖的部分</span>
+      <p>这 20 路并发是 <code>TestClient</code> 进程内线程，不是跨网络的真实压测；09 章补上了真实 Reranker、真流式 SSE、V1→V2 原子替换与三索引门禁，但多租户 ACL、OIDC、审计日志、Chaos 级故障注入仍属于 Gate C（企业级），不是本次部门级交付的既成事实。</p>
+    </div>
+
+    <div class="src"><b>来源</b> src/web/app.py · tests/gate_b_final_acceptance.py · src/storage/neo4j_client.py · tests/test_module6_contracts.py · docs/modules/module-06-Web单例并发解耦与GateB综合验收.md</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 08 ══════════════════════════ -->
+<section class="chapter" id="c8">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">08</div>
+      <div>
+        <div class="ch-kicker">Acceptance · 归档是里程碑，不是终态</div>
+        <h2 class="ch-title">第一轮验收：从 46 到 73，以及当时六处半步</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">六个模块，每个都以“全量回归通过”收尾。用例数从 46 长到 73，不是“测试越写越多”的流水账，而是每一轮都新增了可证伪的证据：中断恢复、零超限、维度不匹配、引用伪造、并发单例。</p>
+
+    <div class="note warn">
+      <span class="label">这是 2026-11-26 的快照</span>
+      <p>下面这张表和“六处半步”记录的是第一轮验收时的状态。11-27 补全批次把这六处全部关闭，并把总回归从 73 推到 85；逐项销账与真机证据见 09 章。这里保留原样，是为了看清哪些是当时的工程债，而不是把旧结论当成终局。</p>
+    </div>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>归档</th><th>全量回归</th><th>用时</th><th>这一轮新增的关键证据</th></tr></thead>
+        <tbody>
+          <tr><td>模块 1 · 基础契约与配置/LLM</td><td class="num">46</td><td class="num">20.264 s</td><td>配置指纹、错误码到 HTTP/退出码映射、LLM 空输出与超时分类</td></tr>
+          <tr><td>模块 2 · Manifest 2.0 / 主键 / 索引</td><td class="num">52</td><td class="num">24.931 s</td><td>20/20 随机中断校验和一致、真实写图回滚、索引维度门禁</td></tr>
+          <tr><td>模块 3 · 父子分块 / HyperFact / OCR</td><td class="num">59</td><td class="num">31.718 s</td><td>零超限、偏移 100% 对齐、表头续写、OCR 失败也关句柄</td></tr>
+          <tr><td>模块 4 · 双路索引 / PPR</td><td class="num">66</td><td class="num">38.539 s</td><td>20 题 Recall@10 0.75 → 1.00、三跳抗 50 条枢纽噪声、引用伪造拦截</td></tr>
+          <tr><td>模块 5 · 同义边 / 生命周期 GC</td><td class="num">70</td><td class="num">28.730 s</td><td>30 对判定逻辑、跨类型 0、链式 0、删文档完整性审计全 0</td></tr>
+          <tr><td>模块 6 · Web 单例 / Gate B</td><td class="num">73</td><td class="num">25.049 s</td><td>20 并发 P95 685.1 ms、单例复用、SSE、API GC</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tnote">口径：每个模块归档时的“全量回归”用例数，是累计套件大小，不是本轮新增数。</div>
+
+    <figure class="fig">
+      <svg viewBox="0 0 1000 200" role="img" aria-label="全量回归用例数从 46 增长到 73">
+        <text x="30" y="26" class="s-mono">FIG. 08 — 第一轮六次归档，用例数 46 → 73（补全后 85）</text>
+        <line x1="60" y1="150" x2="940" y2="150" class="s-line-soft"/>
+        <line x1="60" y1="150" x2="60" y2="60" class="s-line-soft"/>
+        <text x="42" y="154" class="s-mono">40</text>
+        <text x="42" y="84" class="s-mono">75</text>
+        <g>
+          <circle cx="90" cy="136" r="4" fill="#b0431f"/><circle cx="230" cy="121" r="4" fill="#b0431f"/><circle cx="370" cy="104" r="4" fill="#b0431f"/><circle cx="510" cy="87" r="4" fill="#b0431f"/><circle cx="650" cy="78" r="4" fill="#b0431f"/><circle cx="790" cy="71" r="4" fill="#b0431f"/>
+        </g>
+        <polyline points="90,136 230,121 370,104 510,87 650,78 790,71" fill="none" stroke="#b0431f" stroke-width="1.4"/>
+        <g class="s-mono">
+          <text x="80" y="164">46</text><text x="220" y="164">52</text><text x="360" y="164">59</text><text x="500" y="164">66</text><text x="640" y="164">70</text><text x="780" y="164">73</text>
+        </g>
+        <g class="s-mono" fill="#6f685c">
+          <text x="60" y="186">M1 契约</text><text x="200" y="186">M2 建图</text><text x="340" y="186">M3 抽取</text><text x="480" y="186">M4 召回</text><text x="620" y="186">M5 消歧</text><text x="760" y="186">M6 服务</text>
+        </g>
+        <text x="850" y="110" class="s-mono">+27</text>
+        <text x="850" y="126" class="s-mono">用例</text>
+      </svg>
+      <figcaption><span class="fno">FIG.08</span>增长曲线本身不说明质量；说明质量的是每一轮新增的那一条“以前不可能通过”的断言。09 章把这 73 条推到 85 条，但真正值钱的是新增的 100 题、20 次强杀、真 OCR 与真 Reranker 证据。</figcaption>
+    </figure>
+
+    <h3>四层验收：做到了哪几层</h3>
+
+    <div class="grid g4">
+      <div class="card"><div class="num">L1 · CONTRACT</div><h5>确定性契约</h5><p>46 → 73 项单元/契约测试。零超限、偏移对齐、端点闭包、引用伪造、指针保护都在这层。<span class="tag real">已做</span></p></div>
+      <div class="card"><div class="num">L2 · DEPENDENCY</div><h5>真实依赖</h5><p>真实 Neo4j 5.26、真实本地 embedding、真实子进程杀进程。<span class="tag real">已做</span> 09 章补了 2 页真实 Tesseract 验收，但仍未进 CI。<span class="tag stub">部分</span></p></div>
+      <div class="card"><div class="num">L3 · QUALITY</div><h5>质量黄金集</h5><p>20 题 1.00；09 章补到 100 题 / 140 次查询 0.9739，但生成侧是确定性 <code>GroundedEvalLLM</code>，且没有真实抽取 F1 与 RAGAS answer relevancy。<span class="tag synth">部分</span></p></div>
+      <div class="card"><div class="num">L4 · OPS</div><h5>并发 / 混沌 / 安全</h5><p>20 路线程并发、20 次子进程强杀、API GC；没有跨网络压测、多租户 ACL、OIDC（Gate C）。<span class="tag real">部分</span></p></div>
+    </div>
+
+    <h3>当时把归档逐条对回代码：六处“还差半步”</h3>
+
+    <p>归档记录的是“当时验收通过的能力”。但能力写进代码，不等于默认配置走到了、边界覆盖到了。把六个模块的结论逐条对回 11-26 的仓库，有六处需要明确标注，否则读者会以为“已经全部生效”。这六处后来都被 09 章的补全批次销账；下表保留当时的写法，方便对照“旧账 → 修复”。</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>归档里的表述</th><th>当时代码现状</th><th>影响</th><th>09 章怎么补</th></tr></thead>
+        <tbody>
+          <tr><td>“中文联合 Reranker 精排”</td><td>配置仍是 <code>ms-marco-MiniLM-L-6-v2</code>（英文语料）</td><td>联合输入的代码路径成立，但中文相关性排序没有换模型验证</td><td>换本地 <code>bge-reranker-base</code>，CJK 护栏 + 二次 Sigmoid 修复 + 真实 100 题复测</td></tr>
+          <tr><td>“子块 300 token 用于精召回”</td><td>嵌入模型 <code>sentence_bert_config.json</code> 的 <code>max_seq_length = 128</code></td><td>300 token 的子块只有前 128 token 被编码，后半段对稠密召回不可见</td><td><code>100 / 20</code>，先扣章节面包屑；真实 tokenizer 断言 ≤128</td></tr>
+          <tr><td>“表格结构保护 / 表头续写”</td><td>只识别 Markdown 管道表</td><td>OCR 的纯文本表格没有管道符，仍按普通段落硬切；HTML <code>&lt;table&gt;</code> 也不识别</td><td>OCR 用 <code>image_to_data</code> 坐标聚类重建 Markdown；切分器补 HTML / 对齐表识别</td></tr>
+          <tr><td>“版本化向量索引隔离”</td><td>能力存在（<code>build_versioned_index_name</code>），默认 <code>versioned_index=False</code></td><td>换 embedding 模型时仍可能沿用旧索引名</td><td>默认开启；<code>migrate-indexes --drop-legacy</code> 迁移并删旧索引</td></tr>
+          <tr><td>“max_concurrent 已启用”</td><td><code>config.yaml</code> 注释仍写“当前文档抽取为串行，此配置暂未使用”</td><td>文档误导运维，以为抽取是串行</td><td>注释改为“已于主链路启用”；<code>BoundedSemaphore</code> 真正限流</td></tr>
+          <tr><td>“签名感知单例 / 锁只包历史 / 答案外置”</td><td>实际 key 只含“类 + 工厂 + 配置路径”；<code>pipeline.ask()</code> 在同会话锁内；<code>chat_turns.result</code> 仍存含答案的 JSON</td><td>改配置内容不自动重建；同会话并发会串行；SQLite 仍有答案大字段</td><td><code>config_hash</code> 签名；检索移出锁；答案写 <code>DATA/turns/</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tnote">这不是“打假”，而是工程记账：能力、默认值、边界条件是三件事，必须分别写清楚。09 章逐项销账：中文 bge + 128 窗口 + 表格 OCR、版本化索引默认开启并迁移、并发注释与实现对齐、签名/锁/答案外置全部补齐。旧表保留，作为“当时状态”的证据。</div>
+
+    <h3>没有被证明的部分</h3>
+
+    <div class="grid g2">
+      <div class="card"><div class="num">UNPROVEN 01</div><h5>真实语料上的抽取 F1</h5><p>没有 50 页人工标注的实体/事实黄金集；架构文档里的 0.82 / 0.75 是目标，不是实测。结构化校验只能证明“格式对”。</p></div>
+      <div class="card"><div class="num">UNPROVEN 02</div><h5>OCR 字符准确率</h5><p>09 章用 2 页英文 200 dpi 栅格表跑通了端到端重建，但没有旋转页、低对比度、双栏、中文噪声扫描的字准率基线；只量“结构是否重建”，不量“每个字是否对”。</p></div>
+      <div class="card"><div class="num">UNPROVEN 03</div><h5>真实语料与生成质量</h5><p>100 题 / 140 次查询已经做完（Recall@10 0.9739、拒答 25/25），但语料是 32 个构造章节的单一手册，生成侧是确定性的 <code>GroundedEvalLLM</code>，不是 100 篇真实文档 + 外部 DeepSeek；RAGAS 式的 answer relevancy 仍没有。</p></div>
+      <div class="card"><div class="num">UNPROVEN 04</div><h5>真实同义精度</h5><p>30 对是受控向量 + mock LLM；真实语料上的 precision 需要 200 对人工标注 + 真实模型。</p></div>
+      <div class="card"><div class="num">UNPROVEN 05</div><h5>多租户与安全</h5><p>没有 ACL、OIDC、字段级权限、审计日志；Gate C 仍是待办。</p></div>
+      <div class="card"><div class="num">UNPROVEN 06</div><h5>真实网络压测</h5><p>Gate B 是 TestClient 进程内 20 线程，不等于跨网络、跨进程的真实负载。</p></div>
+    </div>
+
+    <h3>七条留下来的原则</h3>
+
+    <div class="steps">
+      <div class="step"><h5>先量，再改</h5><p>20 题基线 0.75 是改造的触发器。没有基线，所有“优化”都只是偏好。</p></div>
+      <div class="step"><h5>提示词是软约束，代码是硬约束</h5><p>LLM 可以“愿意”按结构输出，但只有校验器能保证脏数据不进图。</p></div>
+      <div class="step"><h5>身份用 ID，不用名字</h5><p>名字给人看，ID 给系统写。混用一次，就会有一次不可逆的覆盖。</p></div>
+      <div class="step"><h5>破坏性操作一律可逆</h5><p>实体不物理合并、同义边可回滚、删除按文档边界回收、查询路径不写库。</p></div>
+      <div class="step"><h5>证据优先于答案</h5><p>无引用、伪造引用、整段无引用，都拒答。答案可以少，但不能假。</p></div>
+      <div class="step"><h5>每个阶段可重入</h5><p>Manifest、原子写、单事务、校验和：同一个输入，永远得到同一个图。</p></div>
+      <div class="step"><h5>优化要打在真正的瓶颈上</h5><p>P95 的元凶是 6 次索引往返与 IPv6 回落，不是 PPR。先剖析，再动手。</p></div>
+    </div>
+
+    <div class="pull">这套系统现在能做的，不是“替人回答”，而是“把答案的来路摆出来”。<small>— 模块 6 验收后记</small></div>
+
+    <div class="src"><b>来源</b> docs/架构审查与优化验收方案.md · docs/modules/module-01 ~ module-06 · tests/（46 → 73 项；09 章补到 85） · tests/gate_b_final_acceptance.py</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 09 · 补全 ══════════════════════════ -->
+<section class="chapter" id="c9">
+  <div class="wrap">
+  <div class="ch-head">
+    <div class="ch-no">09</div>
+    <div>
+      <div class="ch-kicker">Remediation · 2026-11-27 · 先把标准冻结，再改代码</div>
+      <h2 class="ch-title">补全：把六处“还差半步”走成闭环</h2>
+    </div>
+  </div>
+
+  <p class="ch-lead">08 章末尾那张“六处还差半步”的表，不是自我批评，而是待办清单。11 月 27 日这次没有先改代码再凑验收：先把门槛冻结，再让每一条缺口用最后一次修改后的真机输出销账。85 项单测、100 题 / 140 次查询、20 次子进程强杀、2 页真 Tesseract OCR、20 并发——这些数字不是“更多测试”，而是“以前不能证明的边界，现在能证明了”。</p>
+
+  <p>这一章按施工顺序展开：先冻结标准 → 质量补全 → 工程补全 → 图谱补全 → 100 题考试 → 真机证据。不是先有最终选型再倒推理由；每一步都保留“改之前的失败证据”和“改之后的代价”。</p>
+
+  <div class="kpis">
+    <div class="kpi"><b>85</b><span>0 失败 / 0 跳过 · 回归全绿</span></div>
+    <div class="kpi"><b>0.9739</b><span>100 题 Recall@10</span></div>
+    <div class="kpi"><b>2433.5 ms</b><span>20 并发 P95 · SLO 2500</span></div>
+    <div class="kpi"><b>20 / 20</b><span>20 次强杀 · 图哈希一致</span></div>
+  </div>
+
+  <figure class="fig">
+    <svg viewBox="0 0 1000 350" role="img" aria-label="六处旧账拆成质量、工程、图谱三条补全战线，最后汇成一套真机证据">
+      <text x="30" y="26" class="s-mono">FIG.09A — 六处旧账 → 三条战线 → 一套真机证据</text>
+      <rect x="30" y="48" width="180" height="62" class="s-box-b"/>
+      <text x="44" y="72" class="s-mono">2026-11-26</text>
+      <text x="44" y="94" class="s-mono">六处半步 / 73 tests</text>
+
+      <line x1="210" y1="79" x2="248" y2="85" class="s-line"/>
+      <line x1="210" y1="79" x2="248" y2="158" class="s-line"/>
+      <line x1="210" y1="79" x2="248" y2="232" class="s-line"/>
+
+      <rect x="250" y="48" width="210" height="206" rx="2" class="s-box"/>
+      <text x="264" y="72" class="s-mono" fill="#b0431f">质量 / P1-01..03</text>
+      <text x="264" y="100" class="s-mono">中文 bge + CJK 护栏</text>
+      <text x="264" y="124" class="s-mono">窗口 128 / 子块 100</text>
+      <text x="264" y="148" class="s-mono">OCR 坐标聚类重建表格</text>
+      <text x="264" y="172" class="s-mono">二次 Sigmoid 修复</text>
+      <text x="264" y="196" class="s-mono">INT8 + 25 ms 微批</text>
+
+      <rect x="475" y="48" width="210" height="206" rx="2" class="s-box"/>
+      <text x="489" y="72" class="s-mono" fill="#2f6f6a">工程 / P1-04..06</text>
+      <text x="489" y="100" class="s-mono">三索引版本化 + 迁移</text>
+      <text x="489" y="124" class="s-mono">DeepSeek 线程 / 信号量</text>
+      <text x="489" y="148" class="s-mono">熔断 / 备援 / jitter</text>
+      <text x="489" y="172" class="s-mono">Web 签名 / 锁 / 答案外置</text>
+      <text x="489" y="196" class="s-mono">readyz 四探针</text>
+
+      <rect x="700" y="48" width="270" height="206" rx="2" class="s-box"/>
+      <text x="714" y="72" class="s-mono" fill="#c49a4a">图谱与验收 / G-04..06 · G-16</text>
+      <text x="714" y="100" class="s-mono">V2 预写 → 原子翻转 → GC</text>
+      <text x="714" y="124" class="s-mono">entity_id 精准绑定</text>
+      <text x="714" y="148" class="s-mono">Manifest 2.0 / validating</text>
+      <text x="714" y="172" class="s-mono">100 题 / 20 杀 / 真 OCR</text>
+      <text x="714" y="196" class="s-mono">20 并发 × 真实 Reranker</text>
+
+      <rect x="30" y="270" width="940" height="58" rx="2" class="s-box-b"/>
+      <text x="46" y="292" class="s-mono">共同底线：每条修复必须有“最后一次代码修改之后”的真机输出</text>
+      <text x="46" y="314" class="s-mono">红线：禁 Reranker / mock 跳核心 / 玩具正则 / 缩小样本 / 用旧代码证据冒充</text>
+    </svg>
+    <figcaption><span class="fno">FIG.09A</span>补全不是“把文档改得更好看”，而是把 23 条缺口拆成可施工的三条战线，再用同一套真机证据把它们重新缝起来。</figcaption>
+  </figure>
+
+  <h3>先冻结标准，再动代码</h3>
+
+  <p>11-27 的《待补全项严格验收标准与修复归档》先做了一件很不“工程浪漫”的事：把验收标准写在代码之前。它列了 6 项 P1（P1-01～P1-06）和 17 项 G（G-01～G-17），每一项都绑定可执行断言，而不是“已优化”“已支持”这种形容词。P1 是能力缺口，G 是覆盖缺口；两者都不允许用“测试通过”四个字糊过去。</p>
+
+  <p>更关键的是四条反作弊红线：不许为了过测禁掉 Reranker、不许用 mock 跳过核心链路、不许用玩具正则冒充 OCR / 切分、不许缩小样本让指标好看。每条修复必须附“最后一次代码修改之后”的真机输出；旧代码跑出来的绿勾不算数。这条规则直接决定了后面的证据形态：85 项单测、100 题基准、20 次强杀、2 页真 OCR、20 并发 Gate B，全部是“现在这台机器、这份代码”跑出来的。</p>
+
+  <div class="grid g3">
+    <div class="card"><div class="num">STANDARD 01</div><h5>先写门槛</h5><p>P1 六项是“能力没走到”，G 十七项是“边界没覆盖到”。先把每一项写成可执行断言，再决定改哪一行代码。</p></div>
+    <div class="card"><div class="num">STANDARD 02</div><h5>反作弊</h5><p>禁 Reranker、mock 跳核心、玩具正则、缩样本，四类“假绿”直接判失败；测试必须走真实入口。</p></div>
+    <div class="card"><div class="num">STANDARD 03</div><h5>证据链</h5><p>单测、100 题、20 杀、真 OCR、Gate B 各自独立，又能在同一张台账里互相对照；不靠一段日志讲完整个故事。</p></div>
+  </div>
+
+  <div class="note">
+    <span class="label">为什么这次能销账</span>
+    <p>因为每条缺口都有“失败证据 → 诊断 → 改造 → 原理 → 实验 → 代价”的闭环。比如 Reranker 不是“换个模型就完了”，而是先承认 685 ms 是降级路径，再把真实模型接上、把 2433.5 ms 和 66.5 ms 余量一起写进账本。补全的诚实，体现在“代价”这一栏没有被删掉。</p>
+  </div>
+
+  <h4>六个模块归档，在这一轮各自补了哪一刀</h4>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>模块归档</th><th>09 章落点</th><th>用到的案例 / 证据</th></tr></thead>
+      <tbody>
+        <tr><td><a href="modules/module-01-基础契约与配置LLM治理.md">M1 · 契约 / LLM</a></td><td>P1-05：DeepSeek 线程本地状态、有界信号量、jitter、熔断与备援</td><td>线程错误不串台、在飞数不超限、熔断打开后切备援的断言</td></tr>
+        <tr><td><a href="modules/module-02-Manifest2.0与存储主键索引闭环.md">M2 · Manifest / 索引</a></td><td>P1-04 + G-06：版本化三索引、<code>chunk_id</code> 内容寻址、<code>validating</code> 阶段</td><td><code>migrate-indexes --drop-legacy</code> 三索引 ONLINE；20 次强杀阶段表</td></tr>
+        <tr><td><a href="modules/module-03-Contextual父子分块与HyperFact抽取.md">M3 · 分块 / OCR</a></td><td>P1-02 + P1-03 + G-09 / G-10：128 预算、表格重建、EDC、<code>decide_pair</code> 证据</td><td>真实 tokenizer ≤128；2 页 OCR 30/30 续表头；EDC 规范化与邻域证据注入</td></tr>
+        <tr><td><a href="modules/module-04-HippoRAG2双路索引与PPR检索引擎.md">M4 · 双路 / PPR</a></td><td>P1-01 + G-07 / G-08：中文 Reranker、宽候选池、阈值拒答、忠实度</td><td>100 题 / 140 次查询 0.9739；拒答 25/25；16 条 golden claims</td></tr>
+        <tr><td><a href="modules/module-05-非破坏性同义边与文档生命周期GC.md">M5 · 同义 / GC</a></td><td>G-04 + G-05：V1→V2 影子预写 + 单事务翻转；<code>entity_id</code> 精准绑定</td><td><code>doc_nmr</code> 替换后 GC 旧块 6；删新文档 2/1/1/2；20/20 图哈希一致</td></tr>
+        <tr><td><a href="modules/module-06-Web单例并发解耦与GateB综合验收.md">M6 · Web / Gate B</a></td><td>P1-06 + G-01..03：配置指纹单例、窄锁、答案外置、readyz、真 SSE</td><td>第二次 readyz 11.84 ms；<code>['meta','sources','delta','delta','done']</code>；20 并发 P95 2433.5 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tnote">这张表不是“归档索引”，而是这一轮的实际施工分工：六份模块归档各有一条主线，09 章把它们的边界补成可执行断言。旧归档讲“当时怎么建”，这一章讲“后来怎么验”。</div>
+
+  <h3>质量补全：中文重排、128 窗口、表格 OCR</h3>
+
+  <div class="steps">
+    <div class="step"><h5>中文 Reranker：把“英文模型打中文分”的隐性误杀关掉</h5>
+      <p>第一轮默认 <code>ms-marco-MiniLM-L-6-v2</code>，英文语料训练，中文相关性排序没有换模型验证。更隐蔽的是分数被压了两次：<code>sentence_transformers.CrossEncoder</code> 自带 <code>Sigmoid</code>，外层又做了一次 sigmoid，原始 logits 被挤到 0.5 附近，阈值附近的候选被“看起来都差不多”地误杀。中文 fact 尤其吃亏：字面重叠不低，但英文模型给不出高相关分。</p>
+      <p>补全分四层：① <code>config.yaml</code> 的 <code>reranker.model_name</code> 改为本地 <code>models/bge-reranker-base</code>；② <code>Reranker</code> 检测“<code>ms-marco</code> + 中文 query”触发 CJK 失配护栏，不再静默降级；③ <code>normalize_scores()</code> 识别 CrossEncoder 内置 <code>Sigmoid</code>，内置就只做截断，没有才补 sigmoid，避免二次压缩；④ CPU 上 <code>quantize_dynamic</code> INT8 + 25 ms 动态微批，把一次前向尽量吃满。<code>max_candidates=100</code> 保证候选池够宽，<code>last_mode / last_degraded</code> 把“这次到底是 CrossEncoder 还是降级”写进响应元数据，前端和验收都能看见。</p>
+      <p>验收不是“换完模型看一眼”：100 题基准的 140 次查询逐条断言 <code>reranker_mode=cross_encoder</code> 且 <code>reranker_degraded=false</code>；正样本要求 &gt;0.6、负样本 &lt;0.35；最终 20 并发 P95 = 2433.5 ms。代价也一起上账：第一轮 685 ms 是降级路径，真实重排把 P95 推到 2433.5 ms，离 2500 ms SLO 只剩 66.5 ms。</p>
+    </div>
+
+    <div class="step"><h5>子块 128：不是把 300 改小，是把面包屑算进预算</h5>
+      <p>第一版子块 300 token，嵌入模型窗口 128。更要命的是 <code>contextual_text</code> 前面还有章节面包屑（约 15–30 token），真正能进向量的正文只剩 100 token 左右；文档尾部的内容对稠密召回几乎不可见。20 题基准没暴露，是因为基准里的父块本身不长。</p>
+      <p>补全把配置改成 <code>child_target_tokens=100</code>、<code>child_overlap_tokens=20</code>，并在 <code>chunk_hierarchical()</code> 里先算面包屑的真实 token，再从正文预算里扣：<code>effective_budget = max(32, child_limit - prefix_tokens)</code>。测试用真实 <code>tokenizer.json</code> 计数，断言每个 <code>contextual_text</code> ≤ 128 token；文档尾部单独构造样本，验证尾段仍能被独立召回。100 不是拍脑袋：128 减去 15–30 token 面包屑，再留安全余量。换嵌入模型，这个数要重算。</p>
+    </div>
+
+    <div class="step"><h5>表格 OCR：从 image_to_string 到坐标聚类</h5>
+      <p>第一轮 OCR 只用 <code>image_to_string</code>，拿到的是按阅读顺序摊平的文本，列与列之间没有边界；下游切分器只认 Markdown 管道表，表头续写保护触发不了，一张 60 行的表被切成 30 个“没有表头的碎片”。</p>
+      <p>补全新增 <code>_reconstruct_page_text_with_tables()</code>：用 <code>pytesseract.image_to_data</code> 拿每个词的坐标，按中位字高 0.65 倍做行聚类（<code>y_tol = max(6, int(median_h*0.65))</code>），按 2 倍中位字高做列间距（<code>col_gap = max(24, int(median_h*2.0))</code>）；≥2 列且 ≥2 行就重建 Markdown 表，失败回退 <code>image_to_string</code>。加密 PDF 不再假装能读，直接抛 <code>InputError</code>。</p>
+      <p>真机验收用本机 <code>tesseract.exe v5.5.3</code> 对 2 页 200 dpi 栅格扫描 PDF 做端到端 OCR：<code>elapsed_sec=2.154</code>，第 1 页重建出 Markdown 管道表；60 行 HTML 大表切入 30 个块，<strong>30/30 续表头</strong>；加密 PDF 正确抛 <code>InputError</code>。与此同时 <code>chunker.py</code> 同步识别 HTML <code>&lt;table&gt;</code> 与空白对齐表，表头续写保护不再只认管道表。这条证据只覆盖英文 2 页栅格表，合并单元格、中文噪声扫描仍未验证。</p>
+    </div>
+  </div>
+
+  <figure class="fig">
+    <svg viewBox="0 0 1000 300" role="img" aria-label="第一轮降级路径 685 毫秒、真实 Reranker 2433.5 毫秒与 2500 毫秒 SLO 的对比">
+      <text x="30" y="26" class="s-mono">FIG.09B — 真实重排的账单：685 → 2433.5 ms，SLO 只剩 66.5 ms</text>
+      <text x="30" y="70" class="s-mono">旧实现</text>
+      <text x="30" y="115" class="s-mono">第一轮降级</text>
+      <text x="30" y="160" class="s-mono">最终真实 Reranker</text>
+      <rect x="180" y="52" width="681" height="30" fill="#8a8377"/>
+      <rect x="180" y="97" width="155" height="30" fill="#2f6f6a"/>
+      <rect x="180" y="142" width="550" height="30" fill="#b0431f"/>
+      <line x1="745" y1="42" x2="745" y2="190" stroke="#c49a4a" stroke-width="1.2" stroke-dasharray="5 4"/>
+      <text x="752" y="38" class="s-mono" fill="#c49a4a">SLO 2500 ms</text>
+      <text x="869" y="73" class="s-mono">3014.34 ms</text>
+      <text x="343" y="118" class="s-mono">685.1 ms</text>
+      <text x="738" y="163" class="s-mono">2433.5 ms</text>
+      <text x="30" y="228" class="s-mono" fill="#6f685c">685 是降级路径的服务层体检，不是最终成绩；2433.5 是真实 bge-reranker-base 的端到端 P95。</text>
+      <text x="30" y="252" class="s-mono" fill="#6f685c">余量 66.5 ms ≈ 2.7%：任何一次模型变慢或候选池膨胀，都可能把 SLO 打穿。</text>
+      <text x="30" y="276" class="s-mono" fill="#6f685c">口径：Gate B 20 并发，真实 Neo4j 5.26 + 真实 MiniLM + 真实中文 Reranker。</text>
+    </svg>
+    <figcaption><span class="fno">FIG.09B</span>同一套 20 并发、同一台机器：第一轮 685 ms 是“先量服务层”的降级成绩；接上真实中文 Cross-Encoder 后是 2433.5 ms。质量不是免费的，SLO 也不是口号——它只剩 66.5 ms 的呼吸空间。</figcaption>
+  </figure>
+
+  <h4>抽取链的两处补全：EDC 规范化与 decide_pair 证据</h4>
+
+  <p>表格和切分之外，抽取链还有两处“看起来能跑、边界会错”的地方。第一处是 EDC（Entity Data Canonicalization，实体规范化）：旧实现把 <code>chemical_symbols</code> 与 <code>element_symbols</code> 两套别名混用，同一元素在不同文档里得到不同 <code>entity_id</code>；Schema 校验失败时也没有修复重试。补全把 EDC 后置规范化到元素标准名，保留原别名做同义边；校验失败先做一次“字段修复”重试，再失败才落 <code>failed</code>，不会把半成品写进图。</p>
+
+  <p>第二处是消歧的 <code>decide_pair</code>：旧提示词只给两个名字和类型，模型只能“猜”；同名同类型的两个实体，很容易被盲合并。补全把 1-hop 邻域摘要和原文证据（每侧 ≤120 字符）注入提示词，并要求返回 <code>merge / keep_separate / review</code> 三选一；证据不足时落 <code>review</code>，不自动合并。测试构造 <code>孔隙度A / 孔隙度B</code> 两个“参数”实体，注入“原文实证证据片段AAA”与“砂岩邻域X”，断言这些内容确实进入提示词；证据不足时只允许 <code>review</code> 或 <code>abstain</code>，不自动合并。这不是“让 LLM 更聪明”，而是“让 LLM 有证据可看”。</p>
+
+  <h3>工程补全：索引指纹、并发隔离、Web 锁</h3>
+
+  <h4>版本化索引：换模型不再撞旧索引名</h4>
+
+  <p>第一轮的 <code>versioned_index=False</code> 是个“能力在、默认没走”的典型：<code>build_versioned_index_name()</code> 函数已经写好，但默认索引仍叫 <code>entity_description_vector</code>。真实 Neo4j 里旧索引一旦存在，新建等价索引会抛 <code>EquivalentSchemaRuleAlreadyExists</code>；换 embedding 模型时，旧索引还会被继续用，维度和语义都不匹配。</p>
+
+  <p>补全把 <code>config.yaml</code> 的 <code>embedding.versioned_index</code> 改为 <code>true</code>，索引名带上模型 slug 与维度；<code>VectorIndexManager</code> 增加 <code>list_legacy_indexes()</code> 与 <code>migrate_legacy_indexes()</code>，先建新索引、确认 ONLINE，再删旧索引；<code>main.py</code> 增加 <code>migrate-indexes --drop-legacy</code>。启动门禁从“索引名存在”改成“三个角色都 ONLINE 且维度等于模型维度”，不等价就 fail closed，不带着错维度服务。</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>角色</th><th>当前活跃索引</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr><td>entity</td><td class="mono">entity_vec_paraphrase_multilingual_minilm_l12_v2_384</td><td class="num">ONLINE · dim 384</td></tr>
+        <tr><td>chunk</td><td class="mono">chunk_vec_paraphrase_multilingual_minilm_l12_v2_384</td><td class="num">ONLINE · dim 384</td></tr>
+        <tr><td>fact</td><td class="mono">fact_vec_paraphrase_multilingual_minilm_l12_v2_384</td><td class="num">ONLINE · dim 384</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tnote">真机执行 <code>python main.py migrate-indexes --drop-legacy</code> 后，旧 <code>entity_description_vector</code> 被删除；/readyz 报告三索引 online、dim=384。这一步的意义不是“改名”，是让索引身份 = 模型指纹 + 维度，换模型时不可能悄悄复用旧向量。</div>
+
+  <h4>DeepSeek：线程本地状态 + 有界并发 + 熔断备援</h4>
+
+  <p>旧 <code>DeepSeekLLM</code> 把 <code>last_error / last_raw / last_model</code> 存在实例上。抽取线程池并发调用同一个实例时，A 线程的错误会被 B 线程读走，日志里出现“成功请求带着别人的 429”；并发也没有上限，遇到限流就一起重试。补全做了四件事：<code>threading.local()</code> 隔离每次调用的状态；<code>BoundedSemaphore(max_inflight)</code> 限制在飞请求；jitter 指数退避，避免重试风暴；<code>is_circuit_open()</code> 熔断 + 备援 endpoint，连续失败就快速失败并切备援，不再把线程池拖死。LLM 参数改为显式注入，不靠进程环境变量；<code>config.yaml</code> 的 <code>max_concurrent</code> 注释也从“暂未使用”改成“已于主链路启用”，避免运维误读。</p>
+
+  <p>测试直接验证四个不变量：每个线程读到的 <code>last_error</code> 只属于自己；在飞数量不超过信号量；重试带 jitter、不出现同步重试；熔断打开后备援被调用、关闭后恢复主路径。这些都是“不会在日志里看出来”的错，必须用断言钉住。</p>
+
+  <h4>Web：签名、锁、答案外置</h4>
+
+  <p>第一轮的单例签名键是“类 + 工厂 + 配置路径”，改配置内容但路径不变时不会重建；会话锁把 <code>pipeline.ask()</code> 也包住，同一会话并发仍串行；<code>chat_turns.result</code> 仍把完整答案 JSON 存进 SQLite。补全把三处一起改：<code>_settings_signature()</code> 纳入 <code>config_hash</code> 与 Neo4j/embedding/extraction/retrieval/reranker/llm 关键字段（排除 password / api_key），配置一变就重建；锁只包 <code>_load_conv_for_session</code> 与 <code>_save_turn</code>，<code>pipeline.ask()</code> 在锁外；答案写到 <code>DATA/turns/{session_id}/{uuid}.json</code>，fsync + 原子 replace，SQLite 只留 <code>_external_ref</code> 与 <code>answer_preview</code>（行 &lt;512 B）。</p>
+
+  <p>配套的 readyz 从“Neo4j 可读”扩成四探针：LLM 配置 / 熔断状态、embedding 实际加载、Reranker 实际加载、三索引 ONLINE + 维度。第二次调用 <code>/readyz</code> 是 <code>11.84 ms</code>，说明模型没有在探针里被重复冷加载。SSE 也改成真流式：<code>['meta','sources','delta','delta','done']</code>，不是先算完再假装分块。<code>delete_session</code> 同时释放会话锁并删除 <code>DATA/turns/{session_id}</code>，避免“会话删了、锁和文件还在”。</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 1000 280" role="img" aria-label="真实 SSE 事件时序：meta、sources、delta、done 与最终 2433 毫秒">
+      <text x="30" y="26" class="s-mono">FIG.09C — 真 SSE 时序：首包早，不等于总延迟低</text>
+      <rect x="30" y="80" width="100" height="44" class="s-box-b"/><text x="48" y="107" class="s-mono">请求</text>
+      <rect x="170" y="80" width="110" height="44" class="s-box"/><text x="196" y="107" class="s-mono">meta</text>
+      <rect x="320" y="80" width="120" height="44" class="s-box"/><text x="342" y="107" class="s-mono">sources</text>
+      <rect x="480" y="80" width="100" height="44" class="s-box-a"/><text x="496" y="107" class="s-mono">delta 1</text>
+      <rect x="620" y="80" width="100" height="44" class="s-box-a"/><text x="636" y="107" class="s-mono">delta 2</text>
+      <rect x="760" y="80" width="120" height="44" class="s-box-b"/><text x="792" y="107" class="s-mono">done</text>
+      <line x1="130" y1="102" x2="168" y2="102" class="s-line"/><line x1="280" y1="102" x2="318" y2="102" class="s-line"/>
+      <line x1="440" y1="102" x2="478" y2="102" class="s-line"/><line x1="580" y1="102" x2="618" y2="102" class="s-line"/>
+      <line x1="720" y1="102" x2="758" y2="102" class="s-line"/>
+      <g class="s-mono" fill="#6f685c">
+        <text x="58" y="152">0 ms</text><text x="200" y="152">≈20 ms</text><text x="344" y="152">≈120 ms</text>
+        <text x="490" y="152">≈200 ms</text><text x="632" y="152">≈400 ms</text><text x="786" y="152">2433 ms</text>
+      </g>
+      <text x="30" y="190" class="s-mono">事件：['meta','sources','delta','delta','done']；20 并发 wall 2444.0 ms</text>
+      <text x="30" y="218" class="s-mono" fill="#6f685c">首包早只改善“感知等待”；P95 仍由最后一次重排 + 生成决定。</text>
+      <text x="30" y="246" class="s-mono" fill="#6f685c">第二次 /readyz 11.84 ms：模型与索引没有被每请求重复冷加载。</text>
+    </svg>
+    <figcaption><span class="fno">FIG.09C</span>SSE 的正确用法不是“把 2.4 秒切成很多 0.1 秒”，而是让用户在 20 ms 内知道请求已受理、在 120 ms 内看到来源、在 400 ms 内看到第一批 delta。总延迟没有变，等待变得可解释。</figcaption>
+  </figure>
+
+  <h3>图谱补全：同名、换版、断点</h3>
+
+  <h4>G-05：entity_id 不是装饰</h4>
+
+  <p>图谱里“同名同类型”是常态：两个“李工”、两个“3 号阀”、两个“砂岩储层”，名字一样、类型一样，指向的实体不同。旧检索按 <code>(name, type)</code> 拼路径，<code>find_shortest_path</code> 只把起点终点绑到当前图，中间节点没有全部校验 <code>graph</code>；跨图同名节点一旦混进来，路径看起来通，证据却是别人的。</p>
+
+  <p>补全把 <code>entity_id</code> 抬成一等公民：检索优先按 <code>entity_id</code> 锚定，<code>get_entity_context</code> 也优先走 <code>entity_id</code>；<code>find_shortest_path</code> 的整条路径加 <code>WHERE all(n IN nodes(path) WHERE n.graph = $graph)</code>，关系类型也限定在 <code>RELATES / IS_A</code>。测试用同名不同类型的两个“砂岩”（<code>岩石</code> / <code>油气层</code>）验证关系写入绑定 <code>entity_id</code> 而不是名字；<code>find_shortest_path</code> 的 Cypher 断言包含全路径 <code>n.graph=$graph</code>。至于同名同类型，仍然只能靠 Fact / Chunk 语境与告警，不自动拆分——这是边界，不是已解决。</p>
+
+  <h4>G-04：V1→V2 原子替换，不是“先删后写”</h4>
+
+  <p>第一轮的文档换版是“写新块 → 删旧块”，中间任何一步失败都会留下半套图：旧块删了、新块没写完，或者新旧同时 active，检索到重复证据。补全改成两阶段：V2 先以 <code>doc_version=old+1</code>、<code>is_active=false</code> 预写，V2 的抽取 / 校验 / 嵌入任何一步失败，V1 保持 active；V2 全部就绪后，单事务把 V1 翻成 <code>false</code>、V2 翻成 <code>true</code>，再 GC 旧版块。失败不脏读，成功才切换。</p>
+
+  <p>真机 Gate B 用 <code>PUT /api/documents/doc_nmr</code> 替换 <code>doc_nmr</code>：替换后 GC 旧块 6 个；再删除新文档，返回 <code>deleted_chunks=2 / deleted_facts=1 / deleted_relations=1 / updated_relations=0 / deleted_orphan_entities=2</code>。这组数说明 GC 不是“删表”，而是按 <code>doc_version / is_active</code> 精确回收，并把孤立实体一起清掉。</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 1000 280" role="img" aria-label="V1 与 V2 的双层时间线：V2 影子预写、单事务翻转、GC 旧版，失败时 V1 不动">
+      <text x="30" y="26" class="s-mono">FIG.09D — V1→V2：影子预写 → 单事务翻转 → GC，失败不脏读</text>
+      <rect x="60" y="56" width="760" height="26" fill="#2f6f6a" opacity=".82"/>
+      <rect x="820" y="56" width="120" height="26" fill="#8a8377" opacity=".55"/>
+      <text x="72" y="74" class="s-mono" fill="#fff">V1 active</text>
+      <text x="836" y="74" class="s-mono" fill="#fff">retired</text>
+      <rect x="320" y="120" width="500" height="26" fill="#c49a4a" opacity=".75"/>
+      <rect x="820" y="120" width="120" height="26" fill="#b0431f" opacity=".85"/>
+      <text x="332" y="138" class="s-mono" fill="#2b2620">V2 shadow · is_active=false</text>
+      <text x="848" y="138" class="s-mono" fill="#fff">active</text>
+      <line x1="820" y1="42" x2="820" y2="170" stroke="#b0431f" stroke-width="1.2" stroke-dasharray="5 4"/>
+      <text x="762" y="38" class="s-mono" fill="#b0431f">单事务提交</text>
+      <line x1="650" y1="146" x2="650" y2="184" stroke="#8a8377" stroke-width="1" stroke-dasharray="4 3"/>
+      <rect x="470" y="184" width="360" height="38" class="s-box-b"/>
+      <text x="486" y="208" class="s-mono">V2 失败：V1 保持 active，半成品丢弃</text>
+      <text x="30" y="246" class="s-mono" fill="#6f685c">doc_nmr：替换后 GC 旧块 6；删新文档：chunks 2 / facts 1 / relations 1 / orphan entities 2</text>
+      <text x="30" y="268" class="s-mono" fill="#6f685c">关键：V2 预写不翻转 is_active，读者永远只看到一套完整版本。</text>
+    </svg>
+    <figcaption><span class="fno">FIG.09D</span>版本切换不是“把新数据写进去”，而是“让读者在任意时刻只看到一套完整版本”。V2 影子预写负责“不脏读”，单事务翻转负责“瞬间切换”，GC 负责“旧版不残留”。</figcaption>
+  </figure>
+
+  <h4>G-06：Manifest 2.0 与 validating 阶段</h4>
+
+  <p>旧 Manifest 缺 <code>tenant_id</code>、<code>doc_version</code>、<code>reranker_model</code> 三个字段；<code>chunk_id</code> 也没有把 <code>doc_version / chunk_version / text_hash</code> 全部纳入，换版后可能命中旧块；更严重的是没有独立的 <code>validating</code> 阶段，抽取结果校验失败时仍可能被推进到 <code>building</code>，把脏数据发布出去。补全把 <code>chunk_id</code> 定义成 <code>source_id + doc_version + chunk_version + level + char_start + char_end + text_hash</code> 的哈希；Manifest 补齐 <code>tenant_id / doc_version / reranker_model / chunk_version / embedding_dimension</code>；阶段表加入 <code>validating</code>，校验不过就不进入建图。</p>
+
+  <p>这条改动最直接的证据是 20 次子进程强杀。旧版只敢在 <code>extracting</code> 阶段杀，因为其他阶段没有独立断点；补全后可以按阶段精确杀：<code>extracting</code> 7 次、<code>validating</code> 2 次、<code>building</code> 3 次、<code>embedding</code> 3 次、<code>resolution_review</code> 2 次、<code>publishing</code> 3 次。20/20 续跑完成后，图谱 SHA256 与干净基线一致：<code>hash=5e31009a860f</code>。</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>强杀阶段</th><th>次数</th><th>杀在这里想证明什么</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">extracting</td><td class="num">7</td><td>LLM 抽到一半被杀，断点只重跑未完成块，不重复抽已完成块</td></tr>
+        <tr><td class="mono">validating</td><td class="num">2</td><td>校验阶段独立可恢复，坏结果不会被偷偷推进 building</td></tr>
+        <tr><td class="mono">building</td><td class="num">3</td><td>Neo4j 写到一半被杀，事务回滚 + 断点续写，不留半条边</td></tr>
+        <tr><td class="mono">embedding</td><td class="num">3</td><td>向量写到一半被杀，索引与图节点不出现“有节点无向量”</td></tr>
+        <tr><td class="mono">resolution_review</td><td class="num">2</td><td>消歧待审队列可恢复，pending 决策不丢</td></tr>
+        <tr><td class="mono">publishing</td><td class="num">3</td><td>发布瞬间被杀，is_active 不出现双 true / 双 false</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tnote">20/20 全部续跑成功；每次强杀后重新执行同一文档，最终图 SHA256 与干净基线一致。<code>validating</code> 从“隐式动作”变成“独立阶段”，是这次能杀在 6 个位置的前提。</div>
+
+  <h3>100 题考试：20 题证明机制，100 题才覆盖分布</h3>
+
+  <p>20 题基准证明的是“混合召回机制能工作”，不是“系统在真实问题分布上稳定”。11-27 新增 <code>tests/golden_dataset_100.json</code>：55 道可答单轮、25 道域外拒答、20 组 3 轮多轮对话，共 100 个 item、140 次查询；语料是 32 个构造章节的层次化父子块，<code>eval_gate_b_100q.py</code> 端到端跑 138.69 秒。它不是“100 篇真实文档”，但足以把单轮、拒答、多轮三类行为分开量。</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>题型</th><th>数量</th><th>考什么</th></tr></thead>
+      <tbody>
+        <tr><td>可答单轮</td><td class="num">55</td><td>事实召回、父子回填、引用是否指到正确 chunk</td></tr>
+        <tr><td>域外拒答</td><td class="num">25</td><td>没有证据时敢不敢说“不知道”，而不是编一个近邻答案</td></tr>
+        <tr><td>多轮对话</td><td class="num">20 组 × 3 轮 = 60</td><td>代词消解、省略补全、local/global 意图切换后是否仍能召回</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>多轮不是把历史问题拼到新问题后面：<code>resolve_pronouns()</code> 先在实体 / 引号边界内做代词替换，<code>rewrite_query()</code> 再把省略句改写成可独立检索的问句，<code>intent=local/global</code> 决定 PPR 的候选池大小（local <code>max(top_n*3,30)</code>、global <code>max(top_n*4,40)</code>）。57/60 说明这条链路大部分成立；归档只记录总数，3 道 <code>intent=global</code> 的综述题反而全部命中，所以不能笼统说“global 路由坏了”。3 条漏召回要按失败 query 逐条看代词与省略，再决定是否把对话实体显式带进候选池，而不是只调 <code>top_n</code>。</p>
+
+  <p>拒答也不是靠 prompt 让模型“自觉说不知道”：检索后先过 <code>reranker_threshold=0.25</code>，再由 <code>_verify_faithfulness</code> 检查答案里的每个 claim 是否有 <code>cited_by</code> 锚点；没有证据就返回 <code>RETRIEVAL_FILTERED</code>，不把近邻文本硬拗成答案。25/25 是对“该拒答时真的拒答”的行为断言，不是一句“已支持拒答”。</p>
+
+  <p>结果分两层看。第一层是“找得全”：<code>overall_recall_at_10=0.9739</code>，55 道可答题 <code>answerable_recall=1.0</code>，20 组多轮 <code>multi_turn_recall=0.95（57/60）</code>。第二层是“不乱说”：<code>abstain_accuracy=1.0（25/25）</code>，<code>citation_precision=1.0</code>，<code>faithfulness=1.0</code>（16 条 golden claims 全部有 <code>cited_by</code> 锚点）。0.9739 不是满分，0.95 也不是满分；这两个缺口都保留在报告里，没有四舍五入成 1。</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 1000 300" role="img" aria-label="100 题基准五项指标：overall、answerable、multi-turn、abstain、citation">
+      <text x="30" y="26" class="s-mono">FIG.09E — 100 题 / 140 次查询：五项指标，两个缺口</text>
+      <text x="30" y="73" class="s-mono">overall recall@10</text>
+      <rect x="250" y="58" width="604" height="22" fill="#b0431f" opacity=".82"/><text x="862" y="74" class="s-mono">0.9739</text>
+      <text x="30" y="108" class="s-mono">answerable recall</text>
+      <rect x="250" y="93" width="620" height="22" fill="#2f6f6a" opacity=".82"/><text x="878" y="109" class="s-mono">1.00</text>
+      <text x="30" y="143" class="s-mono">multi-turn recall</text>
+      <rect x="250" y="128" width="589" height="22" fill="#c49a4a" opacity=".85"/><text x="847" y="144" class="s-mono">0.95</text>
+      <text x="30" y="178" class="s-mono">abstain accuracy</text>
+      <rect x="250" y="163" width="620" height="22" fill="#2f6f6a" opacity=".82"/><text x="878" y="179" class="s-mono">1.00</text>
+      <text x="30" y="213" class="s-mono">citation precision</text>
+      <rect x="250" y="198" width="620" height="22" fill="#2f6f6a" opacity=".82"/><text x="878" y="214" class="s-mono">1.00</text>
+      <line x1="870" y1="48" x2="870" y2="228" stroke="#8a8377" stroke-width="1" stroke-dasharray="4 3"/>
+      <text x="30" y="260" class="s-mono" fill="#6f685c">100 items / 140 queries / 138.69 s；55 可答 + 25 拒答 + 20 组 × 3 轮</text>
+      <text x="30" y="284" class="s-mono" fill="#6f685c">缺口：多轮 57/60（3 条漏召回）；overall 0.9739 不是满分，具体归因未在归档展开。</text>
+    </svg>
+    <figcaption><span class="fno">FIG.09E</span>100 题不是“把 20 题抄五遍”：55 道可答、25 道拒答、20 组多轮分开计分。多轮 0.95 的缺口被保留下来，下一轮才知道该修代词、还是该修意图路由。</figcaption>
+  </figure>
+
+  <div class="note warn deep">
+    <span class="label">这份 100 题成绩的边界</span>
+    <p>语料是 32 个构造章节的单一手册，不是 100 篇真实文档；生成侧用确定性的 <code>GroundedEvalLLM</code>，从检索上下文“原文来源”段抽取前 5 条带 <code>[chunk_id]</code> 的文本作答，离线、可复现。它证明的是检索 / 拒答 / 引用 / 忠实度链路，不证明外部 DeepSeek 的回答质量，也不证明真实 100 篇语料上的抽取 F1。多轮还有 3 条漏召回（57/60）；3 道 <code>intent=global</code> 的综述题全部命中，说明缺口不在 global 路由本身，具体 query 仍需逐条归因。不是“已经完美”，是“已经可测量”。</p>
+  </div>
+
+  <h3>真机证据：七条命令一张表</h3>
+
+  <p>补全批次没有“综合感觉良好”这一项。每条结论都能回到一条命令、一段输出、一个文件。下面七条是这次的主证据；命令里的 <code>.\.venv\Scripts\python.exe</code> 是本机虚拟环境，Neo4j 5.26、真实 MiniLM、真实 <code>bge-reranker-base</code>、Tesseract 5.5.3 都在本机。</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>#</th><th>命令</th><th>真机输出</th><th>证明什么</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td class="mono">compileall + unittest discover</td><td class="mono">Ran 85 tests in 39.753s → OK（本机复跑 47.423s）</td><td>0 失败 / 0 跳过；P1 与 G 的单元断言全绿</td></tr>
+        <tr><td>2</td><td class="mono">python tests/eval_gate_b_100q.py</td><td class="mono">100 items / 140 queries / 138.69s；recall 0.9739</td><td>可答 1.0、多轮 0.95、拒答 1.0、引用 1.0、忠实度 1.0</td></tr>
+        <tr><td>3</td><td class="mono">python tests/gate_b_final_acceptance.py</td><td class="mono">wall 2444.0 / p95 2433.5 / inits 1 / error 0%</td><td>真实 Reranker 下 20 并发仍在 2500 ms SLO 内；SSE 五事件</td></tr>
+        <tr><td>4</td><td class="mono">python tests/real_ingestion_kill_recovery.py</td><td class="mono">20/20；hash=5e31009a860f</td><td>6 个阶段随机强杀，续跑图与干净基线一致</td></tr>
+        <tr><td>5</td><td class="mono">python tests/real_pdf_ocr_table_acceptance.py</td><td class="mono">2 页；2.154s；30/30 续表头；加密 PDF InputError</td><td>真 Tesseract 端到端重建表格，不是 mock OCR</td></tr>
+        <tr><td>6</td><td class="mono">python main.py migrate-indexes --drop-legacy</td><td class="mono">entity / chunk / fact 三索引 ONLINE · dim 384</td><td>版本化索引真实迁移，旧 entity_description_vector 已删</td></tr>
+        <tr><td>7</td><td class="mono">npm.cmd --prefix web run build</td><td class="mono">15.70s；web/dist/index.html + assets</td><td>前端可构建，不是“只改了源码没产物”</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tnote">第 1 条归档记录 39.753 s，本机复跑 47.423 s；同一套 85 项、同样 0 失败 / 0 跳过，差异来自机器负载。第 3 条的 20 并发是进程内 TestClient，不是跨网络压测，边界见后文。</div>
+
+  <h3>六处旧账 → 补全 → 最终证据</h3>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>08 章的旧账</th><th>09 章怎么补</th><th>最终证据</th></tr></thead>
+      <tbody>
+        <tr><td>Reranker 是英文 <code>ms-marco</code>，中文排序没验证</td><td>P1-01：换 <code>bge-reranker-base</code>，CJK 护栏 + 二次 Sigmoid 修复 + INT8 微批</td><td class="mono">140 次查询全走 cross_encoder；20 并发 P95 2433.5 ms</td></tr>
+        <tr><td>子块 300 token，嵌入窗口只有 128</td><td>P1-02：100 / 20，先扣面包屑再算正文预算</td><td class="mono">全部 contextual_text ≤128；100 题 Recall@10 0.9739</td></tr>
+        <tr><td>表格只认 Markdown，OCR 输出无法续表头</td><td>P1-03：<code>image_to_data</code> 坐标聚类重建 Markdown；切分器认 HTML / 对齐表</td><td class="mono">2 页真 OCR 2.154s；30/30 续表头</td></tr>
+        <tr><td><code>versioned_index=False</code>，换模型会撞旧索引</td><td>P1-04：默认开启；三索引带模型 slug + 维度；迁移 CLI</td><td class="mono">三索引 ONLINE dim 384；旧 entity_description_vector 已 drop</td></tr>
+        <tr><td><code>max_concurrent</code> 注释仍写“暂未使用”</td><td>P1-05：并发注入 + 有界信号量 + 线程本地状态 + 熔断备援</td><td class="mono">85 项测试中的并发 / 熔断断言全绿</td></tr>
+        <tr><td>签名键不全；锁包住 <code>ask()</code>；答案仍在 SQLite</td><td>P1-06：<code>config_hash</code> 签名；锁只包历史读写；答案外置 JSON</td><td class="mono">pipeline_inits=1；readyz 11.84 ms；SQLite 行 &lt;512 B</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tnote">这张表是 08 章那张“六处半步”的销账页。旧表不删，新表给出“最后一版代码”的证据；两张表对照，才能看出补全批次到底改了什么。</div>
+
+  <h3>G-01～G-17：十七项覆盖缺口一页看清</h3>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>组</th><th>覆盖</th><th>修复与证据</th></tr></thead>
+      <tbody>
+        <tr><td>入口与可观测</td><td class="mono" style="white-space:nowrap">G-01..03</td><td>冷启动维度门禁 + 三索引联合校验；readyz 四探针（LLM 熔断 / embedding / reranker / 三索引），第二次 11.84 ms；SSE 真流式五事件</td></tr>
+        <tr><td>图谱生命周期</td><td class="mono" style="white-space:nowrap">G-04..06</td><td>V1→V2 影子预写 + 单事务翻转 + GC；<code>entity_id</code> 精准绑定、最短路全路径 <code>n.graph=$graph</code>；Manifest 2.0 补 tenant/doc_version/reranker_model，chunk_id 带 text_hash，新增 validating</td></tr>
+        <tr><td>多轮与拒答</td><td class="mono" style="white-space:nowrap">G-07..08</td><td>多轮改写 + local/global 意图；宽候选池、<code>reranker_threshold=0.25</code>、faithfulness 校验；100 题多轮 57/60、拒答 25/25、16 条 golden claims</td></tr>
+        <tr><td>抽取与 LLM</td><td class="mono" style="white-space:nowrap">G-09..11</td><td>EDC 后置规范化 + schema 修复重试 + AC 边界；<code>decide_pair</code> 注入原文证据与 1-hop 邻域；DeepSeek 显式注入 / jitter / 熔断 / 备援</td></tr>
+        <tr><td>快照、配置与交付</td><td class="mono" style="white-space:nowrap">G-12..15</td><td>快照 300 s 失效 + 全文；批量 Manifest / Pydantic 路径 / 日志脱敏 / OCR 错误码；前端构建 15.70 s；依赖与 <code>architecture.png</code> 补回</td></tr>
+        <tr><td>验收与边界</td><td class="mono" style="white-space:nowrap">G-16..17</td><td>100 题 / 20 杀 / 真 OCR / 20 并发全部归档；Gate C（多租户 ACL、OIDC、审计、Redis、KMS、OTel）明确列为未做，不冒充既成事实</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tnote">十七项不是十七个孤立补丁：G-01～03 是“服务敢不敢启动”，G-04～06 是“图谱换版会不会脏读”，G-07～08 是“不知道时敢不敢拒答”，G-09～11 是“抽取与 LLM 出错怎么收”，G-12～15 是“配置、前端、文档能不能复现”，G-16～17 是“证据与边界”。</div>
+
+  <h3>补全的代价：三条仍然刺眼的边界</h3>
+
+  <div class="grid g3">
+    <div class="card"><div class="num">COST 01 · 66.5 ms</div><h5>真实重排只剩 2.7% 余量</h5><p>P95 2433.5 ms 对 SLO 2500 ms，余量 66.5 ms。这是 CPU + INT8 + 25 ms 微批之后的成绩；候选池再大一点、文档再长一点、模型再慢一点，都可能打穿。换 GPU、换更小模型、分级重排，是下一轮要算的账。</p></div>
+    <div class="card"><div class="num">COST 02 · 受控考试</div><h5>100 题不是 100 篇真实文档</h5><p>32 个构造章节、单一手册、确定性 <code>GroundedEvalLLM</code>；它证明检索 / 拒答 / 引用 / 忠实度链路，不证明真实 100 篇语料的抽取 F1，也不证明外部 DeepSeek 的回答质量。多轮还有 3 条漏召回。</p></div>
+    <div class="card"><div class="num">COST 03 · 窄真机</div><h5>真机，但样本仍窄</h5><p>OCR 只测 2 页英文栅格表，合并单元格 / 中文噪声 / 旋转页未测；V1→V2 只测小文档；20 并发是进程内 TestClient；Gate C 的 ACL / OIDC / 审计 / Redis / KMS / OTel 仍未做。真机不等于全覆盖。</p></div>
+  </div>
+
+  <div class="note warn deep">
+    <span class="label">这一章最该记住的一句话</span>
+    <p>补全不是把旧结论擦掉，而是给每个“应该没问题”补上一条可执行的断言。685 ms 没有被删，它被标注成“第一轮降级路径”；100 题 0.9739 没有被写成 1.00；OCR 只测 2 页就只说 2 页；Gate C 没做就写没做。技术档案的可信度，不来自数字漂亮，而来自数字旁边那条边界也被写清楚。</p>
+  </div>
+
+  <div class="pull">“把半步走完”不是多写几行代码，是让每一步都能被下一个人复现。<small>— 11-27 补全批次后记</small></div>
+
+  <div class="src"><b>来源</b> docs/待补全项严格验收标准与修复归档.md · tests/eval_gate_b_100q.py · tests/golden_dataset_100.json · tests/gate_b_final_acceptance.py · tests/real_ingestion_kill_recovery.py · tests/real_pdf_ocr_table_acceptance.py · tests/benchmark_module4_retrieval.py · src/retrieval/reranker.py · src/extraction/chunker.py · src/utils/pdf_ocr_extract.py · src/pipeline/query.py · src/web/app.py · src/storage/lifecycle.py · src/storage/vector_index.py · src/llm/deepseek.py · main.py</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 10 ══════════════════════════ -->
+<section class="chapter" id="c10">
+  <div class="wrap">
+    <div class="ch-head">
+      <div class="ch-no">10</div>
+      <div>
+        <div class="ch-kicker">Appendix · 台账、复现与文件地图</div>
+        <h2 class="ch-title">附录：所有数字的出处，和一条可复现的路</h2>
+      </div>
+    </div>
+
+    <p class="ch-lead">这份手记里的每个数字都来自仓库内的归档、测试输出或运行日志。下面把口径集中列一遍，方便复核；再给出复现命令与关键文件地图。</p>
+
+    <h3>指标台账</h3>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>指标</th><th>旧 / 改造前</th><th>新 / 改造后</th><th>口径与出处</th></tr></thead>
+        <tbody>
+          <tr><td>示例文档端到端入库</td><td class="num">—</td><td class="num">3.907 s</td><td>1 chunk / 8 entity / 2 relation；384 维索引 ONLINE</td></tr>
+          <tr><td>真实 LLM 入库（26 日复验）</td><td class="num">—</td><td class="num">13.144 s</td><td>1 chunk / 15 entity / 12 relation；16 节点 / 27 条出边</td></tr>
+          <tr><td>检索 Recall@10</td><td class="num">0.7500</td><td class="num">1.0000</td><td>20 题；真实 Neo4j + 本地 embedding；12 父块构造语料</td></tr>
+          <tr><td>检索 MRR@10</td><td class="num">0.6333</td><td class="num">0.8583 → 0.8917</td><td>首轮 → 模块 6 复测（快照矩阵）</td></tr>
+          <tr><td>检索平均延迟</td><td class="num">48.65 ms</td><td class="num">143.43 → 6.33 ms</td><td>首轮 → 模块 6 复测；两次绝对值有机器波动</td></tr>
+          <tr><td>检索 P95</td><td class="num">61.81 ms</td><td class="num">345.53 → 105.22 ms</td><td>同上</td></tr>
+          <tr><td>20 并发 P95</td><td class="num">3014.34 ms</td><td class="num">685.1 → 2433.5 ms</td><td>第一轮降级路径 → 最终真实 <code>bge-reranker-base</code>；SLO 2500 ms；TestClient 进程内 20 线程</td></tr>
+          <tr><td>pipeline 构造次数</td><td class="num">20</td><td class="num">1</td><td>计数 <code>QueryPipeline.__init__</code>；最终 Gate B 仍为 1</td></tr>
+          <tr><td>中断恢复一致率</td><td class="num">—</td><td class="num">20 / 20</td><td>最终版按 6 个阶段强杀（extracting 7 / validating 2 / building 3 / embedding 3 / review 2 / publishing 3）；图哈希 <code>5e31009a860f</code></td></tr>
+          <tr><td>全量回归用例</td><td class="num">46（M1）</td><td class="num">85（补全后）</td><td>第一轮 73（M6）；补全后 85，0 失败 / 0 跳过；归档 39.753 s</td></tr>
+          <tr><td>100 题基准</td><td class="num">—</td><td class="num">Recall@10 0.9739</td><td>55 可答 + 25 拒答 + 20 组 × 3 轮 = 140 次查询；138.69 s；answerable 1.0 / multi-turn 0.95 / abstain 1.0</td></tr>
+          <tr><td>真实 OCR 表格</td><td class="num">—</td><td class="num">2 页 / 2.154 s</td><td>Tesseract 5.5.3；60 行表切 30 块，30/30 续表头；加密 PDF 抛 <code>InputError</code></td></tr>
+          <tr><td>版本化索引</td><td class="num">1 个旧索引</td><td class="num">3 个 ONLINE · dim 384</td><td><code>migrate-indexes --drop-legacy</code> 后旧 <code>entity_description_vector</code> 已删</td></tr>
+          <tr><td>同义判定（受控）</td><td class="num">—</td><td class="num">P ≥ 0.95 / R ≥ 0.92</td><td>30 对；受控向量 + mock LLM；跨类型 0 / 链式 0</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>复现命令</h3>
+
+    <pre><span class="c"># 1) 静态编译 + 全量回归（不需要 Neo4j）</span>
+python -m compileall -q src main.py tests
+python -m unittest discover -s tests -p <span class="s">"test_*.py"</span> -v
+
+<span class="c"># 2) 100 题基准：55 可答 + 25 拒答 + 20 组多轮（需要真实 Neo4j + 本地模型）</span>
+python tests/eval_gate_b_100q.py
+
+<span class="c"># 3) 20 题检索基准（模块 4 的机制对照）</span>
+python tests/benchmark_module4_retrieval.py
+
+<span class="c"># 4) 同义边 + 生命周期真实图验收</span>
+python tests/real_module5_neo4j_acceptance.py
+
+<span class="c"># 5) 20 次子进程强杀：6 个阶段，校验续跑图哈希</span>
+python tests/real_ingestion_kill_recovery.py
+
+<span class="c"># 6) 真 Tesseract OCR：2 页栅格表 + 60 行表切分 + 加密 PDF 错误</span>
+python tests/real_pdf_ocr_table_acceptance.py
+
+<span class="c"># 7) Gate B：探针 / 真 SSE / 20 并发 / API 替换与 GC</span>
+python tests/gate_b_final_acceptance.py
+
+<span class="c"># 8) 版本化索引迁移（确认三索引 ONLINE 后再删旧索引）</span>
+python main.py migrate-indexes --drop-legacy
+
+<span class="c"># 9) 前端构建</span>
+npm.cmd --prefix web run build
+
+<span class="c"># 10) 单文件入库（最常见的日常用法）</span>
+python main.py ingest -f <span class="s">"data/test.md"</span> --source <span class="s">"文档名称"</span>
+
+<span class="c"># 11) 扫描 PDF 先过 OCR（页级产物 + 质量清单）</span>
+python src/utils/pdf_ocr_extract.py <span class="s">"scan.pdf"</span> --dpi 300 --lang chi_sim+eng</pre>
+
+    <p>运行前提：Neo4j 5.26（<code>bolt://localhost:7687</code>，用户名/密码走环境变量），本地模型目录 <code>models/paraphrase-multilingual-MiniLM-L12-v2</code> 与 <code>models/bge-reranker-base</code>，本机 <code>tesseract.exe</code> 5.5.3（<code>chi_sim</code> + <code>eng</code> 语言包）。100 题脚本的生成侧使用确定性 <code>GroundedEvalLLM</code>，不需要外部 LLM key；真实 DeepSeek 问答另配 <code>LLM_API_KEY</code>。</p>
+
+    <h3>文件地图</h3>
+
+    <div class="grid g2">
+      <div class="card"><div class="num">INGEST</div><h5>从 PDF 到图</h5><p><code>src/utils/pdf_ocr_extract.py</code> · <code>src/extraction/chunker.py</code> · <code>src/extraction/llm_extractor.py</code> · <code>src/pipeline/ingestion.py</code> · <code>src/storage/graph_builder.py</code> · <code>tests/real_pdf_ocr_table_acceptance.py</code></p></div>
+      <div class="card"><div class="num">RETRIEVE</div><h5>从问题到证据</h5><p><code>src/retrieval/hybrid_search.py</code> · <code>src/retrieval/bm25.py</code> · <code>src/retrieval/ppr_engine.py</code> · <code>src/retrieval/reranker.py</code> · <code>src/pipeline/query.py</code></p></div>
+      <div class="card"><div class="num">RESOLVE</div><h5>同义与生命周期</h5><p><code>src/resolution/synonym_engine.py</code> · <code>src/resolution/llm_disambiguator.py</code> · <code>src/storage/lifecycle.py</code> · <code>src/storage/vector_index.py</code></p></div>
+      <div class="card"><div class="num">SERVE</div><h5>服务与验收</h5><p><code>src/web/app.py</code> · <code>src/pipeline/conversation.py</code> · <code>tests/gate_b_final_acceptance.py</code> · <code>tests/eval_gate_b_100q.py</code> · <code>tests/real_ingestion_kill_recovery.py</code> · <code>tests/benchmark_module4_retrieval.py</code></p></div>
+    </div>
+
+    <h3>归档怎么读</h3>
+
+    <p>六份模块归档是这条链路的“施工记录”：每份都包含改造前的缺陷、设计选择、实现落点、验收证据与回滚条件。建议的阅读顺序不是 01→06，而是按你关心的问题跳：</p>
+
+    <div class="tw">
+      <table>
+        <thead><tr><th>你关心</th><th>先读</th><th>再看代码</th></tr></thead>
+        <tbody>
+          <tr><td>扫描件为什么进不来</td><td><a href="modules/module-03-Contextual父子分块与HyperFact抽取.md">模块 3</a> 的 OCR 段落</td><td><code>pdf_ocr_extract.py</code></td></tr>
+          <tr><td>一个块为什么抽出 49 个实体</td><td><a href="modules/module-03-Contextual父子分块与HyperFact抽取.md">模块 3</a> 的分块章节</td><td><code>chunker.py</code> + 2026-06-02 日志</td></tr>
+          <tr><td>同名实体为什么互相覆盖</td><td><a href="modules/module-02-Manifest2.0与存储主键索引闭环.md">模块 2</a> 的主键章节</td><td><code>make_entity_id</code> / <code>init_schema</code></td></tr>
+          <tr><td>20 题为什么从 0.75 到 1.00</td><td><a href="modules/module-04-HippoRAG2双路索引与PPR检索引擎.md">模块 4</a> 的基准表</td><td><code>benchmark_module4_retrieval.py</code></td></tr>
+          <tr><td>为什么不做实体合并</td><td><a href="modules/module-05-非破坏性同义边与文档生命周期GC.md">模块 5</a></td><td><code>synonym_engine.py</code> / <code>lifecycle.py</code></td></tr>
+          <tr><td>P95 为什么从 3 秒到 685 毫秒</td><td><a href="modules/module-06-Web单例并发解耦与GateB综合验收.md">模块 6</a> 的优化前后对照（第一轮降级路径）</td><td><code>web/app.py</code> / Gate B 脚本</td></tr>
+          <tr><td>补全后为什么多了 12 项、P95 又回到 2433.5 ms</td><td><a href="待补全项严格验收标准与修复归档.md">11-27 补全归档</a> + 本手记 09 章</td><td><code>reranker.py</code> / <code>lifecycle.py</code> / <code>eval_gate_b_100q.py</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note gold">
+      <span class="label">最后一句</span>
+      <p>这份手记刻意保留了“还没做到”的部分。不是因为它们不重要，而是因为一个 RAG 系统的可信度，不取决于它声称支持多少能力，而取决于它能不能说清：哪一步证明了什么、哪一步还没有。</p>
+    </div>
+
+    <div class="src"><b>来源</b> docs/modules/module-01 ~ module-06 · docs/待补全项严格验收标准与修复归档.md · docs/架构审查与优化验收方案.md · tests/ · log/runtime/ · README.md · AGENTS.md</div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <h4>这份手记怎么读</h4>
+      <p>它不是变更日志，也不是产品介绍。每一章都按同一个顺序展开：先给出当时的失败证据，再解释为什么会失败，然后才是改法与原理，最后是实验、代价和还没解决的部分。所有数字都能在 <code>docs/modules/</code>、<code>tests/</code> 与 <code>log/runtime/</code> 里找到出处。</p>
+      <p class="fmeta">领域 GraphRAG · 技术档案 GR-06 · 2026-11-26 初版 / 11-27 补全 · 本地版</p>
+    </div>
+    <div>
+      <h4>原始归档</h4>
+      <ul>
+        <li><a href="modules/module-01-基础契约与配置LLM治理.md">模块 1 · 基础契约与配置/LLM 治理</a></li>
+        <li><a href="modules/module-02-Manifest2.0与存储主键索引闭环.md">模块 2 · Manifest 2.0 与存储主键</a></li>
+        <li><a href="modules/module-03-Contextual父子分块与HyperFact抽取.md">模块 3 · 父子分块与 HyperFact</a></li>
+        <li><a href="modules/module-04-HippoRAG2双路索引与PPR检索引擎.md">模块 4 · 双路索引与 PPR</a></li>
+        <li><a href="modules/module-05-非破坏性同义边与文档生命周期GC.md">模块 5 · 同义边与生命周期</a></li>
+        <li><a href="modules/module-06-Web单例并发解耦与GateB综合验收.md">模块 6 · Web 并发与 Gate B</a></li>
+        <li><a href="架构审查与优化验收方案.md">架构审查与优化验收方案</a></li>
+        <li><a href="待补全项严格验收标准与修复归档.md">11-27 补全：严格验收标准与修复归档</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+</div><!-- /shell -->
+
+<script>
+(function(){
+  var bar=document.querySelector('#progress span');
+  var doc=document.documentElement;
+  function onScroll(){
+    var max=doc.scrollHeight-doc.clientHeight;
+    var p=max>0?Math.min(1,Math.max(0,doc.scrollTop/max)):0;
+    bar.style.transform='scaleX('+p+')';
+  }
+  document.addEventListener('scroll',onScroll,{passive:true});
+  onScroll();
+
+  var sections=[].slice.call(document.querySelectorAll('section.chapter[id]'));
+  var railLinks=[].slice.call(document.querySelectorAll('#railNav a'));
+  var topLinks=[].slice.call(document.querySelectorAll('.topnav a'));
+
+  function setActive(id){
+    railLinks.forEach(function(a){a.classList.toggle('active',a.getAttribute('href')==='#'+id);});
+    topLinks.forEach(function(a){a.classList.toggle('active',a.getAttribute('href')==='#'+id);});
+  }
+  if('IntersectionObserver' in window){
+    var io=new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){setActive(e.target.id);}
+      });
+    },{rootMargin:'-38% 0px -55% 0px',threshold:[0,0.2,0.6]});
+    sections.forEach(function(s){io.observe(s);});
+  }
+
+  var btn=document.getElementById('skimBtn');
+  if(btn){
+    btn.addEventListener('click',function(){
+      var on=document.body.classList.toggle('skim');
+      btn.setAttribute('aria-pressed',on?'true':'false');
+      btn.textContent=on?'完整模式（展开原理细节）':'速览模式（隐藏原理细节）';
+    });
+  }
+
+  document.querySelectorAll('a[href^="#"]').forEach(function(a){
+    a.addEventListener('click',function(ev){
+      var id=a.getAttribute('href');
+      if(id.length>1){
+        var t=document.querySelector(id);
+        if(t){ev.preventDefault();t.scrollIntoView({behavior:'smooth',block:'start'});history.replaceState(null,'',id);}
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

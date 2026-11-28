@@ -3,8 +3,19 @@
 
 from __future__ import annotations
 import json
+import os
 from pathlib import Path
 from src.extraction.models import ExtractionResult
+
+
+def _atomic_dump(path: Path, value):
+    """以临时文件 + fsync + replace 防止进程中断留下半个 JSON。"""
+    temp = path.with_suffix(path.suffix + ".tmp")
+    with temp.open("w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
 
 
 def save_extraction_results(
@@ -29,14 +40,9 @@ def save_extraction_results(
             "text": r.chunk_text,
         })
 
-    with open(output_dir / "entities.json", "w", encoding="utf-8") as f:
-        json.dump(all_entities, f, ensure_ascii=False, indent=2)
-
-    with open(output_dir / "relations.json", "w", encoding="utf-8") as f:
-        json.dump(all_relations, f, ensure_ascii=False, indent=2)
-
-    with open(output_dir / "chunks.json", "w", encoding="utf-8") as f:
-        json.dump(all_chunks, f, ensure_ascii=False, indent=2)
+    _atomic_dump(output_dir / "entities.json", all_entities)
+    _atomic_dump(output_dir / "relations.json", all_relations)
+    _atomic_dump(output_dir / "chunks.json", all_chunks)
 
 
 def load_extraction_results(

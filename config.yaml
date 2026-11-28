@@ -7,9 +7,12 @@
 llm:
   provider: deepseek           # 当前后端: deepseek（可扩展 openai 等）
   base_url: https://api.deepseek.com
-  default_model: deepseek-v4-pro
+  default_model: deepseek-chat
   temperature: 0.3
   max_tokens: 32768
+  timeout: 120
+  max_retries: 2
+  log_prompts: false
 
 # Neo4j 配置
 # - 原生向量索引可用性取决于 Neo4j 版本和配置；不可用时尝试内存向量检索
@@ -35,21 +38,25 @@ embedding:
   device: cpu                   # cuda 或 cpu
   offline_mode: false            # true=只用本地缓存，不联网下载
   hf_endpoint: https://hf-mirror.com   # HuggingFace 镜像（国内加速）
+  versioned_index: true          # 按模型指纹+维度隔离向量索引，防止切换模型混库
 
 # 实体抽取
 extraction:
-  chunk_target_tokens: 1500      # 分块目标 token 数
-  chunk_min_tokens: 512           # 最小分块 token
-  similarity_threshold: 0.5       # 实体聚类粗排阈值
-  max_concurrent: 4               # 当前文档抽取为串行，此配置暂未使用
+  chunk_target_tokens: 1500      # 父块目标 token 数
+  chunk_min_tokens: 512          # 最小父块 token
+  child_target_tokens: 100       # 子块目标 token 数（对齐 128 窗口嵌入模型并预留面包屑空间）
+  child_overlap_tokens: 20       # 子块滑窗重叠 token
+  max_concurrent: 4              # 多线程并发抽取块数（已于主链路启用）
 
 # 检索
 retrieval:
   top_n_paths: 10                 # 重排序后保留的路径数
-  reranker_threshold: null        # 模型原始分数尚未校准，默认只取 Top-N
+  reranker_threshold: 0.25        # 中文 bge-reranker-base Sigmoid 概率校准拒答阈值
   default_hop_depth: 2            # 默认图遍历跳数
+  enable_query_rewrite: true      # 开启多轮 LLM Query 改写与 local/global 路由
+  faithfulness_check: true        # 开启回答数值与引用原文一致性检验
 
 # 重排序
 reranker:
-  model_name: models/ms-marco-MiniLM-L-6-v2
+  model_name: models/bge-reranker-base
   device: cpu

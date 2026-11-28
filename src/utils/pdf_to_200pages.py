@@ -47,7 +47,7 @@ def split_pdf_by_pages(input_pdf_path, pages_per_file=200):
         print(f"\n🎉 拆分完成！共生成 {part_num-1} 个文件")
 
     except Exception as e:
-        print(f"❌ 处理失败：{str(e)}")
+        raise RuntimeError(f"PDF split failed: {type(e).__name__}") from e
 
 if __name__ == "__main__":
     import argparse

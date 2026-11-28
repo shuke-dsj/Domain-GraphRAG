@@ -1,0 +1,1763 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG 解剖课 · 从 OCR 到 PPR 的 GraphRAG 图解手册</title>
+<meta name="description" content="写给 RAG 初学者的 GraphRAG 全链路图解：OCR 坐标聚类、128 token 分块、HyperFact、同义边、本地稀疏 PPR、Cross-Encoder 微批与引用/忠实度门禁。">
+<style>
+:root{
+  --paper:#f6f2e9;
+  --paper-2:#fcf9f2;
+  --ink:#1b1a17;
+  --ink-2:#3d3a34;
+  --muted:#6f685c;
+  --rule:#d9d1c2;
+  --rule-soft:#e8e1d3;
+  --rust:#b0431f;
+  --teal:#0f6b60;
+  --blue:#2a5a86;
+  --gold:#9a7420;
+  --green:#3f6b3a;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;
+  --serif:"Songti SC","Noto Serif SC","Source Han Serif SC","SimSun",serif;
+  --mono:"Cascadia Code","JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --shadow:0 1px 0 rgba(0,0,0,.04),0 10px 26px -22px rgba(0,0,0,.45);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--sans);font-size:16.5px;line-height:1.92;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(1100px 620px at 90% -8%,rgba(176,67,31,.075),transparent 58%),
+    radial-gradient(900px 520px at 4% 8%,rgba(15,107,96,.055),transparent 55%),
+    linear-gradient(180deg,rgba(255,255,255,.25),transparent 30%);
+}
+::selection{background:rgba(176,67,31,.18)}
+a{color:var(--teal);text-decoration:none;border-bottom:1px solid rgba(15,107,96,.28);word-break:break-word}
+a:hover{border-bottom-color:var(--teal)}
+img,svg{max-width:100%}
+p{margin:0 0 16px}
+strong{font-weight:600}
+em{font-style:normal;color:var(--rust)}
+mark{background:linear-gradient(180deg,transparent 58%,rgba(154,116,32,.28) 58% 92%,transparent 92%);color:inherit;padding:0 2px}
+
+/* ── progress ── */
+#progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:80;pointer-events:none}
+#progress span{display:block;height:100%;background:linear-gradient(90deg,var(--rust),var(--gold));transform:scaleX(0);transform-origin:0 50%}
+
+/* ── rail ── */
+.rail{
+  position:fixed;inset:0 auto 0 0;width:262px;padding:26px 22px 24px;z-index:40;
+  border-right:1px solid var(--rule-soft);background:rgba(247,243,235,.95);
+  backdrop-filter:blur(10px);display:flex;flex-direction:column;gap:14px;overflow-y:auto;
+}
+.rail .brand{font:600 10.5px/1.6 var(--mono);letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+.rail .brand strong{display:block;margin-top:7px;font:600 18px/1.35 var(--serif);letter-spacing:.02em;color:var(--ink);text-transform:none}
+.rail nav{display:flex;flex-direction:column;gap:1px}
+.rail nav a{
+  display:grid;grid-template-columns:28px 1fr;gap:6px;padding:7px 8px 7px 7px;
+  border:0;border-left:2px solid transparent;color:var(--ink-2);font-size:12.7px;line-height:1.5;
+}
+.rail nav a .n{font:10.5px/1.9 var(--mono);color:var(--muted);letter-spacing:.03em}
+.rail nav a:hover{background:rgba(0,0,0,.035)}
+.rail nav a.active{border-left-color:var(--rust);background:rgba(176,67,31,.065);color:var(--ink)}
+.rail nav a.active .n{color:var(--rust)}
+.rail .tools{margin-top:auto;padding-top:12px;border-top:1px solid var(--rule-soft);display:flex;flex-direction:column;gap:8px}
+.rail .hint{font:10.5px/1.7 var(--mono);color:var(--muted)}
+.rail .mini{font:10px/1.65 var(--mono);color:var(--muted);letter-spacing:.03em}
+
+/* ── mobile nav ── */
+.topnav{display:none}
+
+/* ── shell ── */
+.shell{margin-left:262px;position:relative;z-index:1}
+.wrap{max-width:1020px;margin:0 auto;padding:0 52px}
+
+/* ── hero ── */
+.hero{padding:70px 0 48px;border-bottom:1px solid var(--rule);position:relative}
+.hero .wrap{max-width:1120px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,.82fr);gap:38px;align-items:center}
+.stamp{display:flex;align-items:center;gap:10px;font:10.5px/1.6 var(--mono);letter-spacing:.14em;color:var(--rust);text-transform:uppercase}
+.stamp::before{content:"";width:28px;height:1px;background:var(--rust)}
+.hero h1{
+  margin:18px 0 18px;font:600 clamp(32px,3.8vw,54px)/1.14 var(--serif);
+  letter-spacing:-.015em;max-width:15em;
+}
+.hero h1 em{color:var(--rust);font-style:normal}
+.dek{max-width:680px;font-size:17px;line-height:1.95;color:var(--ink-2)}
+.meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 34px;margin-top:26px;padding-top:18px;border-top:1px solid var(--rule)}
+.meta dl{margin:0}
+.meta dt{font:10px/1.4 var(--mono);letter-spacing:.13em;color:var(--muted);text-transform:uppercase}
+.meta dd{margin:4px 0 0;font-size:13.8px;line-height:1.55}
+.hero-art{margin:0}
+.hero-art svg{display:block;width:100%;height:auto}
+.scrollcue{margin-top:24px;font:10.5px var(--mono);color:var(--muted);letter-spacing:.1em}
+.scrollcue::after{content:" ↓";color:var(--rust)}
+
+/* ── chapter ── */
+.chapter{padding:70px 0 24px;border-bottom:1px solid var(--rule-soft);scroll-margin-top:70px}
+.ch-head{display:flex;align-items:flex-start;gap:18px;margin-bottom:18px}
+.ch-no{
+  flex:0 0 auto;margin-top:5px;padding:6px 7px;border:1px solid rgba(176,67,31,.38);
+  font:600 12px/1 var(--mono);letter-spacing:.09em;color:var(--rust)
+}
+.ch-kicker{font:10.5px/1.5 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:7px}
+.ch-title{margin:0;font:600 clamp(26px,3vw,36px)/1.3 var(--serif);letter-spacing:-.01em}
+.ch-lead{max-width:800px;margin:4px 0 26px;font-size:16.8px;line-height:1.95;color:var(--ink-2)}
+h3{margin:38px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--rule-soft);font:600 21px/1.5 var(--serif)}
+h4{margin:25px 0 8px;font:600 15.5px/1.55 var(--sans)}
+h5{margin:18px 0 6px;font:600 14.5px/1.55 var(--sans)}
+.dense p{font-size:15.5px;line-height:1.86}
+
+/* ── beginner blocks ── */
+.scene{margin:18px 0 24px;padding:16px 18px;border:1px solid var(--rule);background:
+  linear-gradient(135deg,rgba(176,67,31,.045),transparent 55%),var(--paper-2);
+  box-shadow:var(--shadow)}
+.scene .label{display:block;font:10px/1.5 var(--mono);letter-spacing:.12em;color:var(--rust);text-transform:uppercase;margin-bottom:5px}
+.scene p{margin:0;font-size:14.2px;line-height:1.82;color:var(--ink-2)}
+.plain{margin:20px 0;padding:13px 16px;border-left:3px solid var(--gold);background:rgba(154,116,32,.055);font:500 16.5px/1.8 var(--serif)}
+.plain .label{display:block;font:10px/1.5 var(--mono);letter-spacing:.12em;color:var(--gold);text-transform:uppercase;margin-bottom:5px}
+.plain p{margin:0}
+.note{margin:22px 0;padding:15px 18px;border-left:3px solid var(--teal);background:rgba(15,107,96,.055);font-size:14.2px;line-height:1.8}
+.note.warn{border-left-color:var(--rust);background:rgba(176,67,31,.055)}
+.note.gold{border-left-color:var(--gold);background:rgba(154,116,32,.06)}
+.note .label{display:block;margin-bottom:6px;font:10px/1.5 var(--mono);letter-spacing:.12em;color:var(--teal);text-transform:uppercase}
+.note.warn .label{color:var(--rust)}
+.note.gold .label{color:var(--gold)}
+.note p:last-child{margin-bottom:0}
+.pull{margin:32px 0;padding:2px 0 2px 22px;border-left:2px solid var(--gold);font:500 22px/1.68 var(--serif)}
+.pull small{display:block;margin-top:9px;font:10.5px/1.6 var(--mono);color:var(--muted);letter-spacing:.05em}
+
+/* ── grids & cards ── */
+.grid{display:grid;gap:14px;margin:22px 0}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.card{background:var(--paper-2);border:1px solid var(--rule);padding:16px 17px 14px;box-shadow:var(--shadow)}
+.card .num{font:600 11px/1 var(--mono);letter-spacing:.1em;color:var(--rust)}
+.card h5{margin:7px 0 5px;font:600 15px/1.5 var(--sans)}
+.card p{margin:0;font-size:13.5px;line-height:1.78;color:var(--ink-2)}
+.card .big{display:block;font:600 26px/1.1 var(--serif);letter-spacing:-.02em;margin:4px 0 2px}
+.card .tiny{display:block;margin-top:9px;font:10px/1.5 var(--mono);color:var(--muted);letter-spacing:.04em}
+.card.rust{border-top:3px solid var(--rust)}
+.card.teal{border-top:3px solid var(--teal)}
+.card.blue{border-top:3px solid var(--blue)}
+.card.gold{border-top:3px solid var(--gold)}
+
+/* ── flow ── */
+.flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:stretch;margin:22px 0}
+.flow .f{padding:12px 10px;border:1px solid var(--rule);background:var(--paper-2);min-height:88px}
+.flow .f .k{font:9.5px/1.4 var(--mono);letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+.flow .f b{display:block;margin-top:5px;font:600 14px/1.4 var(--sans)}
+.flow .f p{margin:4px 0 0;font-size:11.8px;line-height:1.55;color:var(--ink-2)}
+.flow .arr{display:flex;align-items:center;justify-content:center;color:var(--rust);font:16px var(--mono)}
+@media(max-width:900px){.flow{grid-template-columns:1fr 24px 1fr 24px 1fr}.flow .arr:nth-of-type(4),.flow .arr:nth-of-type(5){display:none}.flow .f:nth-of-type(5),.flow .f:nth-of-type(6){display:none}}
+
+/* ── kpis ── */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);margin:26px 0}
+.kpi{background:var(--paper-2);padding:15px 15px 13px}
+.kpi b{display:block;font:600 28px/1.15 var(--serif);letter-spacing:-.02em}
+.kpi span{display:block;margin-top:6px;font:10px/1.5 var(--mono);letter-spacing:.06em;color:var(--muted)}
+
+/* ── figures ── */
+.fig{margin:28px 0 32px;padding:14px 14px 8px;background:var(--paper-2);border:1px solid var(--rule);box-shadow:var(--shadow);overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto}
+.fig figcaption{margin-top:9px;padding-top:8px;border-top:1px solid var(--rule-soft);font:11px/1.75 var(--mono);color:var(--muted)}
+.fig .fno{color:var(--rust);margin-right:8px}
+.fig.big svg{min-width:0;width:100%;max-width:100%}
+
+/* ── tables ── */
+.tw{margin:22px 0;border:1px solid var(--rule);background:var(--paper-2);overflow-x:auto}
+table{width:100%;min-width:560px;border-collapse:collapse;font-size:13.2px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule-soft)}
+th{background:#f1ebdf;border-bottom:1px solid var(--rule);font:10px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
+td.mono{font-family:var(--mono);font-size:12px}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(0,0,0,.022)}
+.tnote{margin:-12px 0 24px;font:10.5px/1.7 var(--mono);color:var(--muted)}
+
+/* ── tags ── */
+.tag{display:inline-block;margin:0 4px 6px 0;padding:3px 6px;border:1px solid var(--rule);font:9.5px/1.1 var(--mono);letter-spacing:.06em;color:var(--muted);white-space:nowrap;vertical-align:2px}
+.tag.real{color:#0d5b52;border-color:rgba(15,107,96,.38);background:rgba(15,107,96,.07)}
+.tag.model{color:#24507a;border-color:rgba(42,90,134,.35);background:rgba(42,90,134,.07)}
+.tag.stub{color:#8a5a12;border-color:rgba(154,116,32,.38);background:rgba(154,116,32,.08)}
+.tag.synth{color:#7a3a1a;border-color:rgba(176,67,31,.32);background:rgba(176,67,31,.07)}
+
+/* ── bars / metrics ── */
+.bars{margin:24px 0;padding:18px 18px 14px;background:var(--paper-2);border:1px solid var(--rule)}
+.barrow{display:grid;grid-template-columns:148px 1fr 92px;gap:12px;align-items:center;margin:8px 0}
+.barrow .lab{font:11.5px/1.4 var(--mono);color:var(--ink-2)}
+.bartrack{height:12px;background:#e9e1d2;overflow:hidden}
+.barfill{height:100%;background:var(--rust)}
+.barfill.new{background:var(--teal)}
+.barfill.blue{background:var(--blue)}
+.barfill.gold{background:var(--gold)}
+.barrow .val{font:11.5px var(--mono);text-align:right;color:var(--ink-2);white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font:10.5px var(--mono);color:var(--muted)}
+.legend i{display:inline-block;width:9px;height:9px;margin-right:6px;vertical-align:-1px}
+
+/* ── code / formula ── */
+pre{margin:18px 0;padding:15px 18px;overflow:auto;background:#16171a;color:#e7e0d2;border:1px solid #26282c;font:12.2px/1.78 var(--mono);tab-size:2}
+pre .c{color:#8b907e}
+pre .k{color:#e0a86a}
+pre .s{color:#a9c9a5}
+pre .n{color:#d7a9a1}
+code{font-family:var(--mono);font-size:.92em;background:rgba(0,0,0,.05);padding:1px 4px}
+pre code{background:none;padding:0}
+.formula{margin:16px 0;padding:10px 12px;text-align:center;font:italic 17px/1.8 var(--serif);color:var(--ink);background:rgba(154,116,32,.045);border-top:1px solid rgba(154,116,32,.25);border-bottom:1px solid rgba(154,116,32,.25)}
+.formula span{display:block;margin-top:4px;font-style:normal;font-family:var(--mono);font-size:11.5px;line-height:1.7;color:var(--muted)}
+
+/* ── steps / timeline ── */
+.steps{margin:26px 0;counter-reset:s}
+.step{position:relative;padding:13px 0 13px 56px;border-bottom:1px dashed var(--rule-soft)}
+.step::before{position:absolute;left:0;top:15px;counter-increment:s;content:counter(s,decimal-leading-zero);font:600 12.5px var(--mono);color:var(--rust)}
+.step h5{margin:0 0 4px;font:600 15.5px/1.5 var(--sans)}
+.step p{margin:0;font-size:13.6px;line-height:1.78;color:var(--ink-2)}
+.tl{margin:24px 0 8px;padding-left:22px;border-left:1px solid var(--rule)}
+.tl .item{position:relative;padding-bottom:18px}
+.tl .item::before{content:"";position:absolute;left:-26px;top:8px;width:7px;height:7px;background:var(--paper);border:1.5px solid var(--rust)}
+.tl .date{font:10.5px var(--mono);letter-spacing:.05em;color:var(--rust)}
+.tl .what{font-size:14px;line-height:1.7}
+
+/* ── compare ── */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:1px;margin:24px 0;background:var(--rule);border:1px solid var(--rule)}
+.compare>div{padding:16px 17px;background:var(--paper-2)}
+.compare h5{margin:0 0 7px;font:600 14px/1.45 var(--sans)}
+.compare p{margin:0;font-size:13.2px;line-height:1.75;color:var(--ink-2)}
+.compare .bad h5{color:var(--rust)}
+.compare .good h5{color:var(--teal)}
+
+/* ── qa / details ── */
+.qa{margin:18px 0;border:1px solid var(--rule);background:var(--paper-2)}
+.qa summary{cursor:pointer;list-style:none;padding:13px 16px;font:600 14px/1.6 var(--sans);color:var(--ink)}
+.qa summary::-webkit-details-marker{display:none}
+.qa summary::before{content:"Q ";font:600 11px var(--mono);color:var(--rust);letter-spacing:.08em}
+.qa summary::after{content:"+";float:right;font:600 15px/1 var(--mono);color:var(--muted)}
+.qa[open] summary::after{content:"−";color:var(--rust)}
+.qa[open] summary{border-bottom:1px solid var(--rule-soft)}
+.qa .a{padding:12px 16px 14px;font-size:13.7px;line-height:1.82;color:var(--ink-2)}
+.qa .a p:last-child{margin-bottom:0}
+.qa .a strong{color:var(--ink)}
+
+/* ── glossary ── */
+.glossary{margin:24px 0}
+.searchbox{display:flex;gap:8px;align-items:center;margin:18px 0;padding:10px 12px;border:1px solid var(--rule);background:var(--paper-2)}
+.searchbox input{flex:1;border:0;outline:0;background:transparent;font:14px var(--sans);color:var(--ink)}
+.searchbox span{font:10px var(--mono);color:var(--muted);letter-spacing:.06em}
+.terms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.term{padding:12px 13px;border:1px solid var(--rule-soft);background:rgba(252,249,242,.72)}
+.term b{display:block;font:600 13.5px/1.45 var(--sans);color:var(--ink)}
+.term small{display:block;margin-top:4px;font:10px/1.5 var(--mono);color:var(--rust);letter-spacing:.04em}
+.term p{margin:5px 0 0;font-size:12.5px;line-height:1.68;color:var(--ink-2)}
+.term.hide{display:none}
+
+/* ── footer ── */
+footer{margin-top:0;padding:46px 0 70px;background:#17181b;color:#cfc7b8}
+footer .wrap{max-width:1020px;display:grid;grid-template-columns:1.15fr .85fr;gap:34px}
+footer h4{margin:0 0 10px;font:600 14px/1.5 var(--sans);color:#f0e9db}
+footer p{font-size:12.8px;line-height:1.85;color:#a9a394}
+footer .fmeta{margin-top:22px;font:10px/1.8 var(--mono);color:#77746a;letter-spacing:.04em}
+footer a{color:#c9b98f;border-bottom-color:rgba(201,185,143,.35)}
+footer ul{margin:0;padding-left:0;list-style:none;font:11.5px/1.9 var(--mono);color:#a9a394}
+footer ul li{border-bottom:1px solid rgba(255,255,255,.06);padding:4px 0}
+
+/* ── svg helpers ── */
+svg text{font-family:var(--sans)}
+.s-lbl{font:12px var(--sans);fill:var(--ink-2)}
+.s-lbl-s{font:10.5px var(--sans);fill:var(--muted)}
+.s-mono{font:10px var(--mono);fill:var(--muted);letter-spacing:.03em}
+.s-ttl{font:600 12.5px var(--sans);fill:var(--ink)}
+.s-ttl-s{font:600 11px var(--sans);fill:var(--ink)}
+.s-box{fill:var(--paper-2);stroke:var(--rule);stroke-width:1}
+.s-box-a{fill:rgba(176,67,31,.06);stroke:rgba(176,67,31,.45);stroke-width:1}
+.s-box-t{fill:rgba(15,107,96,.06);stroke:rgba(15,107,96,.42);stroke-width:1}
+.s-box-b{fill:rgba(42,90,134,.06);stroke:rgba(42,90,134,.4);stroke-width:1}
+.s-box-g{fill:rgba(154,116,32,.07);stroke:rgba(154,116,32,.42);stroke-width:1}
+.s-line{stroke:var(--ink-2);stroke-width:1.15;fill:none}
+.s-dash{stroke:var(--rule);stroke-width:1;fill:none;stroke-dasharray:5 5}
+.s-arrow{stroke:var(--rust);stroke-width:1.4;fill:none}
+
+@media(max-width:980px){
+  .rail{display:none}
+  .shell{margin-left:0}
+  .wrap{padding:0 26px}
+  .topnav{display:block;position:sticky;top:0;z-index:50;background:rgba(247,243,235,.96);border-bottom:1px solid var(--rule);backdrop-filter:blur(10px)}
+  .topnav .bar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 18px}
+  .topnav .t{font:600 13px/1.4 var(--serif)}
+  .topnav .links{display:flex;gap:12px;overflow-x:auto;padding:0 18px 9px;font:10.5px var(--mono);color:var(--muted);white-space:nowrap}
+  .topnav .links a{border:0;color:var(--ink-2)}
+  .hero-grid{grid-template-columns:minmax(0,1fr)}
+  .hero-art{max-width:520px;margin:0 auto;min-width:0}
+  .hero-art svg{min-width:0}
+  .g2,.g3,.g4,.compare,.terms{grid-template-columns:minmax(0,1fr)}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .flow{grid-template-columns:1fr}
+  .flow .arr{display:none}
+  .flow .f:nth-of-type(n){display:block}
+  h3{font-size:19px}
+}
+@media(max-width:560px){
+  body{font-size:15.8px}
+  .wrap{padding:0 18px}
+  .hero{padding-top:40px}
+  .kpis{grid-template-columns:1fr 1fr}
+  .barrow{grid-template-columns:104px 1fr 80px;gap:7px}
+  .meta{grid-template-columns:1fr}
+}
+@media print{
+  body{background:#fff;font-size:10.5pt}
+  body::before,#progress,.rail,.topnav,.scrollcue{display:none!important}
+  .shell{margin:0}
+  .wrap{max-width:none;padding:0 14mm}
+  .hero{padding-top:0}
+  .hero-art{max-width:70mm}
+  .chapter{padding:14mm 0 4mm;break-before:auto}
+  .ch-head{break-after:avoid}
+  .ch-lead{break-after:avoid}
+  .fig,.card,.scene,.note,.plain,.compare,.qa,.term,.kpis,.bars{break-inside:avoid}
+  details.qa:not([open]) .a{display:block !important}
+  .qa summary{border-bottom:1px solid var(--rule-soft)}
+  .tw,.tw table{break-inside:auto}
+  tr{break-inside:avoid}
+  thead{display:table-header-group}
+  h3,h4{break-after:avoid}
+  a{color:inherit;border:0}
+  footer{background:#fff;color:#222}
+  footer p,footer .fmeta,footer ul{color:#444}
+}
+</style>
+</head>
+<body>
+<div id="progress"><span></span></div>
+
+<nav class="rail" aria-label="章节目录">
+  <div class="brand">RAG ANATOMY
+    <strong>解剖课<br><span style="font:10px var(--mono);color:var(--muted);letter-spacing:.08em">GRAPH RAG · 图解手册</span></strong>
+  </div>
+  <nav>
+    <a href="#c0"><span class="n">00</span><span>导读：怎么读这本手册</span></a>
+    <a href="#c1"><span class="n">01</span><span>先建立 RAG 坐标系</span></a>
+    <a href="#c2"><span class="n">02</span><span>检索基本功：向量、BM25、重排</span></a>
+    <a href="#c3"><span class="n">03</span><span>纯向量 RAG 的四个翻车现场</span></a>
+    <a href="#c4"><span class="n">04</span><span>OCR：扫描表怎么变成 Markdown</span></a>
+    <a href="#c5"><span class="n">05</span><span>切分：父块 1500，子块 100</span></a>
+    <a href="#c6"><span class="n">06</span><span>抽取：AC 自动机、HyperFact、EDC</span></a>
+    <a href="#c7"><span class="n">07</span><span>建图：超图、同义边、V2 替换</span></a>
+    <a href="#c8"><span class="n">08</span><span>召回：本地稀疏 PPR 到底在做什么</span></a>
+    <a href="#c9"><span class="n">09</span><span>重排：中文 Cross-Encoder 与 CPU 微批</span></a>
+    <a href="#c10"><span class="n">10</span><span>生成：SSE、引用与忠实度门禁</span></a>
+    <a href="#c11"><span class="n">11</span><span>验收：Gate B 数字怎么读</span></a>
+    <a href="#c12"><span class="n">12</span><span>高频面试题 + 术语词典</span></a>
+  </nav>
+  <div class="tools">
+    <div class="hint">读法：先看故事与比喻，第二遍看图中的箭头，第三遍再记参数与边界。</div>
+    <div class="mini">对应手册：GraphRAG_资深工程师全链路技术手册.md</div>
+  </div>
+</nav>
+
+<div class="topnav">
+  <div class="bar"><div class="t">RAG 解剖课 · 图解版</div><div class="hint">初学者向</div></div>
+  <div class="links">
+    <a href="#c1">01 RAG</a><a href="#c2">02 检索</a><a href="#c3">03 翻车</a><a href="#c4">04 OCR</a><a href="#c5">05 切分</a><a href="#c6">06 抽取</a><a href="#c7">07 建图</a><a href="#c8">08 PPR</a><a href="#c9">09 重排</a><a href="#c10">10 生成</a><a href="#c11">11 验收</a><a href="#c12">12 题库</a>
+  </div>
+</div>
+
+<div class="shell">
+<header class="hero" id="c0">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="stamp">BEGINNER FRIENDLY · 图解版 · 2026-11-27</div>
+        <h1>把 RAG 拆开，<br>看看它<em>到底在做什么</em></h1>
+        <p class="dek">从一张扫描表、一个 128-token 窗口、一条“本地 PPR”开始，把 GraphRAG 全链路拆成 12 堂初学者能懂的课。每个术语都先放回它要解决的问题，再讲直觉、原理、项目做法和边界。</p>
+        <div class="meta">
+          <dl><dt>读者</dt><dd>RAG 初学者 / 面试准备 / 想把术语讲清楚的人</dd></dl>
+          <dl><dt>写法</dt><dd>故事 → 图 → 公式 → 项目参数 → 局限</dd></dl>
+          <dl><dt>对应材料</dt><dd>《GraphRAG 资深工程师全链路技术手册》与六模块归档</dd></dl>
+          <dl><dt>一句话</dt><dd>RAG 不是“把书塞给模型”，而是“先找对证据，再让模型据证作答”</dd></dl>
+        </div>
+        <div class="scrollcue">往下读，先建立坐标系</div>
+      </div>
+      <figure class="hero-art" aria-label="从文档到答案的抽象图">
+        <svg viewBox="0 0 420 330" role="img">
+          <defs>
+            <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#d9d1c2"/></pattern>
+          </defs>
+          <rect x="8" y="8" width="404" height="314" fill="url(#dots)" opacity=".65"/>
+          <rect x="28" y="42" width="92" height="120" fill="#fcf9f2" stroke="#d9d1c2"/>
+          <path d="M42 62h58M42 76h64M42 90h48M42 104h60M42 118h40" stroke="#b0431f" stroke-width="1.2" opacity=".55"/>
+          <rect x="38" y="132" width="72" height="18" fill="rgba(176,67,31,.08)" stroke="rgba(176,67,31,.35)" stroke-width=".8"/>
+          <text x="74" y="144" text-anchor="middle" class="s-mono">PDF / OCR</text>
+          <path d="M126 102 C165 102,170 84,206 84" class="s-arrow"/>
+          <circle cx="232" cy="84" r="23" fill="rgba(15,107,96,.07)" stroke="rgba(15,107,96,.4)"/>
+          <text x="232" y="88" text-anchor="middle" class="s-ttl-s">chunk</text>
+          <path d="M258 84 C292 84,300 65,330 65" class="s-arrow"/>
+          <circle cx="354" cy="65" r="20" fill="rgba(42,90,134,.07)" stroke="rgba(42,90,134,.4)"/>
+          <text x="354" y="69" text-anchor="middle" class="s-lbl">实体</text>
+          <path d="M354 87 C354 118,318 118,292 136" class="s-arrow"/>
+          <rect x="218" y="132" width="148" height="38" rx="2" fill="#fcf9f2" stroke="#d9d1c2"/>
+          <text x="292" y="148" text-anchor="middle" class="s-ttl-s">HyperFact</text>
+          <text x="292" y="162" text-anchor="middle" class="s-mono">条件 + 证据 + 多实体</text>
+          <path d="M218 151 C180 151,172 174,142 174" class="s-arrow"/>
+          <circle cx="112" cy="178" r="27" fill="rgba(154,116,32,.08)" stroke="rgba(154,116,32,.42)"/>
+          <text x="112" y="182" text-anchor="middle" class="s-lbl">PPR</text>
+          <path d="M112 205 C112 238,156 240,196 240" class="s-arrow"/>
+          <rect x="198" y="222" width="164" height="42" fill="#fcf9f2" stroke="#d9d1c2"/>
+          <text x="280" y="238" text-anchor="middle" class="s-ttl-s">父块 + 证据链</text>
+          <text x="280" y="253" text-anchor="middle" class="s-mono">回答只读这里</text>
+          <path d="M362 243 C392 243,394 270,394 292" class="s-arrow"/>
+          <rect x="330" y="294" width="64" height="18" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.35)" stroke-width=".8"/>
+          <text x="362" y="307" text-anchor="middle" class="s-mono">answer</text>
+          <text x="34" y="24" class="s-mono">一张图先记住：文档 → 块 → 事实 → 图 → 证据 → 答案</text>
+        </svg>
+      </figure>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="chapter" id="c0-intro">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">00</div>
+        <div><div class="ch-kicker">HOW TO READ</div><h2 class="ch-title">导读：这本手册不背术语，先把术语放回问题里</h2></div>
+      </div>
+      <p class="ch-lead">如果你第一次接触 RAG，最容易掉的坑是：术语都认识，但不知道它为什么存在。比如“为什么要父子分块”“为什么 PPR 要设 0.55”“为什么引用校验还要查数字”，单看定义很难记住。这本图解手册的每一章都按同一个顺序展开。</p>
+      <div class="grid g4">
+        <div class="card rust"><div class="num">01</div><h5>先看场景</h5><p>一个真实问题：扫描表、缩写、跨段条件、同名实体，到底哪里会让 RAG 答错。</p></div>
+        <div class="card teal"><div class="num">02</div><h5>再看直觉</h5><p>用生活比喻先建立“它在做什么”的画面，比如开卷考试、随机冲浪者、安检合并排队。</p></div>
+        <div class="card blue"><div class="num">03</div><h5>然后看原理</h5><p>把比喻落到算法：坐标、矩阵、排名融合、图游走、概率分布。</p></div>
+        <div class="card gold"><div class="num">04</div><h5>最后看边界</h5><p>哪一步在真实项目里会失效、当前怎么兜底、哪些是 Gate C 才做的事。</p></div>
+      </div>
+      <div class="note gold"><span class="label">读法建议</span><p>第一遍不要记参数，只记住“这一步解决什么问题”；第二遍看图中的箭头和数字；第三遍再回来看公式与表格。遇到 <strong>Q</strong> 卡片，先自己想 10 秒，再展开答案。</p></div>
+      <div class="kpis">
+        <div class="kpi"><b>12</b><span>堂课 · 从基础到全链路</span></div>
+        <div class="kpi"><b>17</b><span>手绘式图解</span></div>
+        <div class="kpi"><b>60</b><span>术语 · 初学者释义</span></div>
+        <div class="kpi"><b>24</b><span>高频面试题 · 可自测</span></div>
+      </div>
+      <h3>全书路线图：每一章只补一个洞</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>章</th><th>关键词</th><th>它先回答的问题</th><th>读完后你会懂</th></tr></thead>
+          <tbody>
+            <tr><td>01</td><td>RAG 基础</td><td>模型没有你的手册，怎么办？</td><td>检索、生成、验收三者的分工</td></tr>
+            <tr><td>02</td><td>检索基本功</td><td>向量、BM25、RRF、重排各自管什么？</td><td>为什么“宽召回 + 精排”是标配</td></tr>
+            <tr><td>03</td><td>四个翻车现场</td><td>纯向量为什么会反复错？</td><td>表格、缩写、多跳、多义的结构性缺口</td></tr>
+            <tr><td>04</td><td>OCR 版面</td><td>扫描表怎么变成 Markdown？</td><td>词块坐标、行聚类、列切分、表格判定</td></tr>
+            <tr><td>05</td><td>切分</td><td>块多大才合适？128 窗口怎么防截断？</td><td>父子块、面包屑预算、表头续写、稳定 ID</td></tr>
+            <tr><td>06</td><td>抽取</td><td>术语被切碎、条件被丢掉怎么办？</td><td>AC 自动机、HyperFact、EDC</td></tr>
+            <tr><td>07</td><td>建图</td><td>同名不同义、同义不同层怎么处理？</td><td>entity_id、非破坏性同义边、V1→V2</td></tr>
+            <tr><td>08</td><td>召回</td><td>证据散在三个段落，怎么串起来？</td><td>HippoRAG 2、RRF、本地稀疏 PPR、Small-to-Big</td></tr>
+            <tr><td>09</td><td>重排</td><td>中文 Cross-Encoder 怎么在 CPU 上跑快？</td><td>双 Sigmoid 陷阱、INT8、长度分桶、微批</td></tr>
+            <tr><td>10</td><td>生成</td><td>多轮指代、流式、幻觉怎么管？</td><td>Query 改写、SSE、引用与忠实度双门禁</td></tr>
+            <tr><td>11</td><td>验收</td><td>0.9739、2433.5ms 到底说明什么？</td><td>召回、拒答、忠实度、并发、强杀恢复</td></tr>
+            <tr><td>12</td><td>面试与术语</td><td>怎么用自己的话讲清楚？</td><td>24 题自测 + 60 个术语速查</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>先记住一句话：<mark>RAG 的核心不是“生成”，而是“在生成之前，把正确的证据找出来，并且让答案能被证据检查”。</mark>后面的 OCR、分块、抽取、建图、召回、重排、门禁，都是这句话的不同工序。</p>
+    </div>
+  </section>
+
+  <section class="chapter" id="c1">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">01</div>
+        <div><div class="ch-kicker">RAG BASICS</div><h2 class="ch-title">先建立坐标系：RAG 到底在解决什么问题</h2></div>
+      </div>
+      <p class="ch-lead">大模型像一个读过很多书、但没读过你公司手册的考生。它懂语言、会推理，却不知道“你们这台设备的耐温上限”写在哪一页。RAG 做的事，就是在它答题前，把相关的几页书翻开放到它桌上。</p>
+
+      <div class="scene"><span class="label">SCENE · 一个没有 RAG 的下午</span><p>你问：“35MPa 防喷器的胶芯耐温上限是多少？”模型答了一个听起来很专业的数字，但手册里根本没有这句话。它不是“不会答”，而是“没有证据也在答”。RAG 的第一目标不是让答案更漂亮，而是让答案有出处、能核对、答错时可拦截。</p></div>
+
+      <div class="plain"><span class="label">一句话直觉</span><p>RAG = Retrieval-Augmented Generation = <strong>先检索，后生成</strong>。把“闭卷考试”改成“开卷考试”，并且要求每道题都标注引自哪一页。</p></div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 260" role="img" aria-label="RAG 六步流程">
+          <defs><marker id="ar1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#b0431f"/></marker></defs>
+          <rect x="20" y="70" width="118" height="86" class="s-box-a"/>
+          <text x="79" y="96" text-anchor="middle" class="s-ttl">用户问题</text>
+          <text x="79" y="115" text-anchor="middle" class="s-lbl-s">“它的耐温上限？”</text>
+          <text x="79" y="132" text-anchor="middle" class="s-mono">可能指代不清</text>
+          <path d="M140 113 L160 113" class="s-arrow" marker-end="url(#ar1)"/>
+          <rect x="162" y="70" width="118" height="86" class="s-box-g"/>
+          <text x="221" y="96" text-anchor="middle" class="s-ttl">改写 / 识别意图</text>
+          <text x="221" y="115" text-anchor="middle" class="s-lbl-s">补全“它”是谁</text>
+          <text x="221" y="132" text-anchor="middle" class="s-mono">local / global</text>
+          <path d="M282 113 L302 113" class="s-arrow" marker-end="url(#ar1)"/>
+          <rect x="304" y="58" width="128" height="110" class="s-box-t"/>
+          <text x="368" y="84" text-anchor="middle" class="s-ttl">粗召回</text>
+          <text x="368" y="104" text-anchor="middle" class="s-lbl-s">向量 + BM25</text>
+          <text x="368" y="122" text-anchor="middle" class="s-mono">先找 30~60 条</text>
+          <text x="368" y="140" text-anchor="middle" class="s-mono">不要求全对</text>
+          <path d="M434 113 L454 113" class="s-arrow" marker-end="url(#ar1)"/>
+          <rect x="456" y="70" width="118" height="86" class="s-box-b"/>
+          <text x="515" y="96" text-anchor="middle" class="s-ttl">精排</text>
+          <text x="515" y="115" text-anchor="middle" class="s-lbl-s">Cross-Encoder</text>
+          <text x="515" y="132" text-anchor="middle" class="s-mono">逐条读 query+段落</text>
+          <path d="M576 113 L596 113" class="s-arrow" marker-end="url(#ar1)"/>
+          <rect x="598" y="70" width="118" height="86" class="s-box-g"/>
+          <text x="657" y="96" text-anchor="middle" class="s-ttl">组装上下文</text>
+          <text x="657" y="115" text-anchor="middle" class="s-lbl-s">父块 + 证据链</text>
+          <text x="657" y="132" text-anchor="middle" class="s-mono">标注 [chunk_id]</text>
+          <path d="M718 113 L738 113" class="s-arrow" marker-end="url(#ar1)"/>
+          <rect x="740" y="70" width="100" height="86" class="s-box-a"/>
+          <text x="790" y="96" text-anchor="middle" class="s-ttl">LLM 作答</text>
+          <text x="790" y="115" text-anchor="middle" class="s-lbl-s">只据证据</text>
+          <text x="790" y="132" text-anchor="middle" class="s-mono">+ 引用/核验</text>
+          <text x="20" y="38" class="s-mono">读的顺序：问题 → 改写 → 粗召回 → 精排 → 组装 → 生成</text>
+          <text x="20" y="218" class="s-lbl-s">注意：真正的 RAG 不是一步“搜一下”，而是“先宽后窄，再核验”的一条流水线。</text>
+          <path d="M20 235 H840" class="s-dash"/>
+        </svg>
+        <figcaption><span class="fno">FIG.01</span>一次 RAG 的六步旅程。粗召回负责“不漏”，精排负责“更准”，门禁负责“别编”。</figcaption>
+      </figure>
+
+      <h3>1.1 三个角色：检索器、生成器、验收员</h3>
+      <div class="grid g3">
+        <div class="card rust"><div class="num">R</div><h5>Retriever · 检索器</h5><p>从海量文档里找出可能与问题相关的片段。它像图书馆员，先帮你抱来一摞书，不要求每本都命中。</p><div class="tiny">关键词：召回率、Top-K、向量、BM25</div></div>
+        <div class="card teal"><div class="num">G</div><h5>Generator · 生成器</h5><p>大模型只读你递过去的证据，把证据改写成通顺答案。它像考生，不能凭空发挥。</p><div class="tiny">关键词：上下文、引用、忠实度</div></div>
+        <div class="card gold"><div class="num">V</div><h5>Verifier · 验收员</h5><p>检查答案里的每个数字、每条引用是否真的来自原文。它像阅卷老师，发现“挂着真引用却改了数字”就判错。</p><div class="tiny">关键词：citation、faithfulness、fail-closed</div></div>
+      </div>
+
+      <h3>1.2 RAG 和微调，到底该怎么选？</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>维度</th><th>RAG</th><th>微调（Fine-tuning）</th></tr></thead>
+          <tbody>
+            <tr><td>解决什么</td><td>让模型“查到”外部知识，并能给出处</td><td>让模型“学会”某种行为、风格、格式或领域语感</td></tr>
+            <tr><td>知识更新</td><td>换文档、重建索引即可，通常不用重训模型</td><td>需要重新准备数据、重新训练，成本更高</td></tr>
+            <tr><td>可解释性</td><td>可以指出答案来自哪个 chunk</td><td>知识被压进参数，难以逐条溯源</td></tr>
+            <tr><td>典型失败</td><td>检索没召回、召回噪声、引用错</td><td>幻觉仍可能存在，且更难定位知识来源</td></tr>
+            <tr><td>常见组合</td><td>用微调管“怎么答”，用 RAG 管“依据什么答”</td><td>用 RAG 管事实，用微调管风格与工具调用</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tnote">一句话：RAG 不是微调的替代品，而是解决“知识从哪来”的另一条通道。</p>
+
+      <h3>1.3 四个最常见的误解</h3>
+      <div class="grid g2">
+        <div class="card"><h5>误解一：把整本书塞进 Prompt 就行</h5><p>上下文窗口有限，长文中间的信息容易被忽略（Lost in the Middle）；而且每次全塞，成本和延迟都不可接受。检索的价值是“只递当前问题需要的那几页”。</p></div>
+        <div class="card"><h5>误解二：有了向量库就万事大吉</h5><p>向量擅长“语义相近”，不擅长精确型号、数字、缩写、否定条件。工程上通常要向量 + 关键词双通道。</p></div>
+        <div class="card"><h5>误解三：Top-K 越大越好</h5><p>K 太大，噪声和重复内容进入上下文，反而稀释关键证据；K 太小，又容易漏。宽召回 + 精排，比单纯加大 K 更有效。</p></div>
+        <div class="card"><h5>误解四：模型答了就等于对了</h5><p>生成只是“写答案”，不是“验答案”。没有引用校验与忠实度门禁，模型可以挂着真引用改数字。</p></div>
+      </div>
+
+      <div class="note"><span class="label">本章先记住</span><p>RAG 是一条“检索 → 精排 → 组装 → 生成 → 核验”的流水线；每个环节都可能失败，所以后面每一章都在补一个具体的洞。</p></div>
+
+      <details class="qa"><summary>自测：RAG 和“直接把文档拼进 Prompt”最本质的区别是什么？</summary><div class="a"><p>不是“有没有文档”，而是“有没有<strong>选择证据</strong>”。RAG 会先根据问题检索、排序、压缩，只把最相关的证据放进上下文；直接拼接则是无选择地塞入，既浪费窗口，也容易被无关内容干扰。</p></div></details>
+      <details class="qa"><summary>自测：为什么 RAG 还需要“验收员”，模型自己不能保证吗？</summary><div class="a"><p>模型的目标是“生成像答案的文本”，不是“证明每个数字都对”。它可能在正确引用旁边写出错误数值。验收员用外部规则把“答案”与“证据”逐条对齐，属于生成之后的独立检查。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c2">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">02</div>
+        <div><div class="ch-kicker">RETRIEVAL 101</div><h2 class="ch-title">检索基本功：向量、BM25、混合与重排</h2></div>
+      </div>
+      <p class="ch-lead">这一章是后面所有“进阶术语”的地基。你只要弄懂四件事：<strong>语义怎么变成坐标、关键词怎么打分、两路排名怎么合、精排为什么更准但更慢</strong>，后面读 PPR 和 Cross-Encoder 就不会飘。</p>
+
+      <h3>2.1 Embedding：把一句话放上“语义地图”</h3>
+      <p>Embedding（嵌入）就是把文本变成一串数字，比如 384 个浮点数。你可以把它想成地图上的坐标：意思相近的句子，坐标靠得近；意思无关的句子，坐标离得远。</p>
+      <div class="formula">cosine(A,B) = (A · B) / (‖A‖ · ‖B‖) <span>余弦相似度：看两个向量的夹角，不看长度</span></div>
+      <p>假设把两句话压成二维：A = (1, 0)，B = (0.8, 0.6)。点积是 0.8，长度分别是 1 和 1.0，所以余弦相似度约为 <strong>0.8</strong>。这不是“概率”，只是“方向有多接近”。</p>
+
+      <figure class="fig">
+        <svg viewBox="0 0 620 330" role="img" aria-label="语义空间中的点">
+          <defs><marker id="ar2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#6f685c"/></marker></defs>
+          <path d="M60 280 H580 M80 300 V40" stroke="#6f685c" stroke-width="1"/>
+          <text x="580" y="300" text-anchor="end" class="s-mono">语义维度 1</text>
+          <text x="66" y="40" class="s-mono">语义维度 2</text>
+          <circle cx="200" cy="120" r="6" fill="#b0431f"/><text x="212" y="118" class="s-lbl">NMR / 核磁共振测井</text>
+          <circle cx="238" cy="145" r="6" fill="#b0431f"/><text x="250" y="148" class="s-lbl">有效孔隙度</text>
+          <circle cx="260" cy="205" r="6" fill="#2a5a86"/><text x="272" y="208" class="s-lbl">T2 谱反演</text>
+          <circle cx="470" cy="90" r="6" fill="#0f6b60"/><text x="482" y="92" class="s-lbl">BOP / 防喷器</text>
+          <circle cx="500" cy="238" r="6" fill="#9a7420"/><text x="512" y="241" class="s-lbl">35MPa 试压</text>
+          <circle cx="330" cy="160" r="9" fill="none" stroke="#b0431f" stroke-width="1.5" stroke-dasharray="3 3"/>
+          <text x="352" y="158" text-anchor="start" class="s-mono">query: NMR 孔隙度阈值</text>
+          <path d="M330 160 L200 120" stroke="#b0431f" stroke-width="1.2" stroke-dasharray="4 4"/>
+          <path d="M330 160 L238 145" stroke="#b0431f" stroke-width="1.2" stroke-dasharray="4 4"/>
+          <path d="M330 160 L470 90" stroke="#d9d1c2" stroke-width="1.2" stroke-dasharray="4 4"/>
+          <text x="120" y="275" class="s-lbl-s">同一片“语义街区”里，NMR、孔隙度、T2 更容易被向量召回；</text>
+          <text x="120" y="294" class="s-lbl-s">但它们不一定在同一条原文里，所以还要靠图与重排补上下文。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.02</span>Embedding 像语义地图：相近概念聚在一起。向量检索找的是“语义邻居”，不是“字面相同”。</figcaption>
+      </figure>
+
+      <h4>向量索引：为什么不是一本本翻？</h4>
+      <p>如果库里有 100 万条 chunk，每次查询都和每一条算余弦，太慢。向量索引（如 HNSW）会预先建一张“多层导航图”：上层是粗粒度的邻居关系，下层越来越细。查询时先从上层快速跳到一个大致区域，再在局部细找。它牺牲一点“绝对精确”，换来回数量级的加速。</p>
+      <div class="note gold"><span class="label">关键取舍</span><p>向量索引通常是<strong>近似最近邻</strong>（ANN），不保证一定找到全局最相似的那一条。工程上关心的是 Recall@K：前 K 条里有没有正确证据，而不是“数学上绝对最近”。</p></div>
+
+      <h3>2.2 BM25：关键词世界的“精确制导”</h3>
+      <p>BM25 是经典的关键词检索算法。它不关心语义，只关心：这个词在文档里出现得多不多、在整个库里稀不稀有、文档有多长。可以把它想成“关键词打分器”。</p>
+      <div class="formula">BM25(q,d) = Σ IDF(qi) · [ tf · (k1 + 1) ] / [ tf + k1 · (1 − b + b · |d| / avgdl) ]</div>
+      <p>不用背公式，只要知道三个直觉：<strong>tf</strong> 是词出现次数，但不会无限加分（k1 控制饱和）；<strong>IDF</strong> 是词越稀有越值钱；<strong>b</strong> 控制长文档的惩罚，避免“越长越容易命中”。项目用 <code>k1=1.5, b=0.75</code>。</p>
+      <div class="compare">
+        <div class="good"><h5>向量检索擅长</h5><p>“意思相近但换了说法”：核磁共振 ↔ NMR；有效储层 ↔ Ⅰ类储层；同义改写、跨语言。</p></div>
+        <div class="bad"><h5>BM25 擅长</h5><p>型号、缩写、数字、单位、精确术语：<code>35MPa</code>、<code>API-16A</code>、<code>NMR</code>、<code>1.0 mD</code>。这些一旦拆错，向量也会飘。</p></div>
+      </div>
+      <p>中文 BM25 还有一个现实问题：没有空格，怎么分词？项目用“中文连续片段切 2-gram + 单字兜底”，英文/数字技术编号用正则完整保留。2-gram 就是“两个连续汉字”作为一个词元，例如“孔隙度”切成“孔隙 / 隙度”，既能部分匹配，又不至于完全切碎。</p>
+
+      <h3>2.3 混合检索与 RRF：两个老师排名，怎么合成一份榜？</h3>
+      <p>向量分数在 [0,1]，BM25 分数没有上界，直接相加没有意义：一个 0.9 的余弦可能很重要，一个 30 分的 BM25 也可能很重要。RRF（Reciprocal Rank Fusion）不看原始分数，只看<strong>名次</strong>。</p>
+      <div class="formula">RRF(d) = Σ<sub>i</sub> w<sub>i</sub> / (k + rank<sub>i</sub>(d)) <span>k 通常取 60，w 是各路权重</span></div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 330" role="img" aria-label="RRF 排名融合">
+          <defs><marker id="ar3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#b0431f"/></marker></defs>
+          <text x="30" y="34" class="s-ttl">向量排名</text>
+          <text x="330" y="34" class="s-ttl">BM25 排名</text>
+          <text x="650" y="34" class="s-ttl">RRF 融合</text>
+          <rect x="30" y="52" width="230" height="42" class="s-box-t"/><text x="44" y="78" class="s-lbl">1. 文档 A（NMR 段）</text>
+          <rect x="30" y="104" width="230" height="42" class="s-box"/><text x="44" y="130" class="s-lbl">2. 文档 B（孔隙度段）</text>
+          <rect x="30" y="156" width="230" height="42" class="s-box"/><text x="44" y="182" class="s-lbl">3. 文档 C（设备段）</text>
+          <rect x="330" y="52" width="230" height="42" class="s-box-t"/><text x="344" y="78" class="s-lbl">1. 文档 B（NMR 关键词）</text>
+          <rect x="330" y="104" width="230" height="42" class="s-box"/><text x="344" y="130" class="s-lbl">2. 文档 A（核磁缩写）</text>
+          <rect x="330" y="156" width="230" height="42" class="s-box"/><text x="344" y="182" class="s-lbl">3. 文档 D（35MPa）</text>
+          <path d="M260 73 C286 73,292 73,318 73" class="s-arrow" marker-end="url(#ar3)"/>
+          <path d="M260 125 C286 125,292 125,318 125" class="s-arrow" marker-end="url(#ar3)"/>
+          <path d="M560 73 C590 73,600 110,630 110" class="s-arrow" marker-end="url(#ar3)"/>
+          <path d="M560 125 C590 125,600 135,630 135" class="s-arrow" marker-end="url(#ar3)"/>
+          <rect x="650" y="52" width="180" height="42" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.4)"/><text x="664" y="78" class="s-lbl">B：1/61 + 1/61 ≈ .0328</text>
+          <rect x="650" y="104" width="180" height="42" fill="rgba(15,107,96,.06)" stroke="rgba(15,107,96,.4)"/><text x="664" y="130" class="s-lbl">A：1/61 + 1/62 ≈ .0325</text>
+          <rect x="650" y="156" width="180" height="42" class="s-box"/><text x="664" y="182" class="s-lbl">C：1/63 + 0 ≈ .0159</text>
+          <text x="30" y="248" class="s-lbl-s">A 在两路都靠前，B 在一路第一、一路第一，C 只在向量路出现。</text>
+          <text x="30" y="268" class="s-lbl-s">RRF 让“两路都认可”的文档自然上浮，而不是被某一路的极端分数绑架。</text>
+          <text x="30" y="296" class="s-mono">k=60 的作用：让排名靠前的差距变平滑，避免 1 名和 2 名被拉得过开。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.03</span>RRF 是“按名次发积分”。不同检索器的分数尺度可以完全不同，但名次可以放在同一张榜上。</figcaption>
+      </figure>
+
+      <h3>2.4 Rerank：海选之后，为什么还要面试？</h3>
+      <p>向量检索像海选：快，但只看“简历”（各自编码后的向量）。Cross-Encoder 像面试：把问题和候选段落<strong>放在同一个模型里一起读</strong>，能看见词与词之间的细粒度关系，所以更准，但每条都要做一次前向，慢得多。</p>
+      <div class="compare">
+        <div class="good"><h5>Bi-Encoder：分别编码，快</h5><p>query → 向量，doc → 向量，再算余弦。可以提前把所有 doc 编码好，查询时只算一次 query。适合第一层粗召回。</p></div>
+        <div class="bad"><h5>Cross-Encoder：一起读，准但慢</h5><p>把 (query, doc) 拼成一个输入，让模型判断相关性。不能预计算 doc 向量，候选有多少条就要跑多少次。适合第二层精排。</p></div>
+      </div>
+
+      <figure class="fig">
+        <svg viewBox="0 0 780 300" role="img" aria-label="Bi-Encoder 与 Cross-Encoder">
+          <rect x="30" y="40" width="320" height="220" fill="rgba(15,107,96,.035)" stroke="rgba(15,107,96,.25)"/>
+          <text x="46" y="66" class="s-ttl">Bi-Encoder（双塔）</text>
+          <rect x="48" y="86" width="86" height="38" class="s-box"/><text x="91" y="109" text-anchor="middle" class="s-lbl">query</text>
+          <rect x="48" y="150" width="86" height="38" class="s-box"/><text x="91" y="173" text-anchor="middle" class="s-lbl">doc</text>
+          <path d="M136 105 H190" class="s-arrow"/><path d="M136 169 H190" class="s-arrow"/>
+          <rect x="192" y="86" width="76" height="38" class="s-box-t"/><text x="230" y="109" text-anchor="middle" class="s-mono">编码器</text>
+          <rect x="192" y="150" width="76" height="38" class="s-box-t"/><text x="230" y="173" text-anchor="middle" class="s-mono">编码器</text>
+          <path d="M270 105 H300" class="s-arrow"/><path d="M270 169 H300" class="s-arrow"/>
+          <text x="308" y="109" class="s-mono">向量 q</text><text x="308" y="173" class="s-mono">向量 d</text>
+          <text x="308" y="210" class="s-lbl-s">最后算 cosine(q,d)</text>
+
+          <rect x="410" y="40" width="340" height="220" fill="rgba(176,67,31,.035)" stroke="rgba(176,67,31,.25)"/>
+          <text x="426" y="66" class="s-ttl">Cross-Encoder（交叉）</text>
+          <rect x="428" y="90" width="120" height="38" class="s-box-a"/><text x="488" y="113" text-anchor="middle" class="s-lbl">query + doc</text>
+          <path d="M550 109 H578" class="s-arrow"/>
+          <rect x="580" y="78" width="100" height="62" class="s-box-a"/><text x="630" y="104" text-anchor="middle" class="s-ttl-s">联合编码</text><text x="630" y="122" text-anchor="middle" class="s-mono">逐词交互</text>
+          <path d="M682 109 H710" class="s-arrow"/>
+          <text x="718" y="113" class="s-mono">score</text>
+          <text x="428" y="188" class="s-lbl-s">每条候选都要重新跑一次；</text>
+          <text x="428" y="207" class="s-lbl-s">不能把 doc 提前编码好。</text>
+          <text x="428" y="232" class="s-mono">准，但贵。适合 10~20 条精排。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.04</span>双塔像“分别看简历再打分”，交叉编码像“把简历和岗位要求放一起读”。后者更准，但每条都要读一遍。</figcaption>
+      </figure>
+
+      <h3>2.5 四个评估指标：别只会说“效果不错”</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>指标</th><th>在问什么</th><th>一个例子</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Recall@K</strong></td><td>正确答案有没有出现在前 K 条里？</td><td>5 条相关，K=3 时找到 2 条 → 2/5 = 0.4</td></tr>
+            <tr><td><strong>MRR</strong></td><td>第一条相关结果排得多靠前？</td><td>第一条相关在第 2 名 → 1/2 = 0.5</td></tr>
+            <tr><td><strong>nDCG</strong></td><td>相关结果越靠前越好，且有不同相关等级</td><td>越相关的结果排得越前，分数越高</td></tr>
+            <tr><td><strong>Precision@K</strong></td><td>前 K 条里有多少是真相关？</td><td>K=5，3 条相关 → 3/5 = 0.6</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tnote">RAG 里最先看 Recall@K：如果正确证据根本没被召回，后面的重排和生成再强也救不回来。</p>
+
+      <div class="note"><span class="label">本章先记住</span><p>向量负责“语义邻居”，BM25 负责“精确词面”，RRF 负责“把两张榜合成一张”，Cross-Encoder 负责“把最像的几条再读一遍”。这四件事，就是后面 HippoRAG 2 的骨架。</p></div>
+
+      <details class="qa"><summary>自测：为什么 RRF 不直接把 cosine 分数和 BM25 分数相加？</summary><div class="a"><p>因为两者不在同一个尺度：cosine 在 [0,1] 附近，BM25 没有上界，且分布随库变化。直接相加会让某一通道的数值大小主导结果。RRF 只用排名，天然消除尺度差异。</p></div></details>
+      <details class="qa"><summary>自测：Recall@10 很高，但答案仍然不好，可能是什么原因？</summary><div class="a"><p>可能是“召回对了但排序不对”（正确证据在第 10 名，没进最终上下文），也可能是重排/上下文组装把噪声放前面，或者生成阶段没有正确使用证据。要分开评估检索、重排、生成。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c3">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">03</div>
+        <div><div class="ch-kicker">WHY GRAPH RAG</div><h2 class="ch-title">纯向量 RAG 为什么会系统性翻车</h2></div>
+      </div>
+      <p class="ch-lead">“系统性失效”不是说向量检索偶尔答错，而是说在这类工业/测井文档里，它会<strong>反复在同一个地方摔倒</strong>。理解这四个摔倒点，你才知道后面为什么要加 OCR、父子块、HyperFact 和 PPR。</p>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 390" role="img" aria-label="四类失效">
+          <rect x="20" y="20" width="390" height="155" fill="rgba(176,67,31,.04)" stroke="rgba(176,67,31,.25)"/>
+          <text x="38" y="48" class="s-ttl">01 · 表格被切碎</text>
+          <path d="M38 66h80M132 66h60M206 66h80" stroke="#b0431f" stroke-width="1.2" opacity=".6"/>
+          <path d="M38 82h70M122 82h50M186 82h100" stroke="#b0431f" stroke-width="1.2" opacity=".6"/>
+          <text x="38" y="112" class="s-lbl-s">固定窗口把表头与数据行分开，</text>
+          <text x="38" y="130" class="s-lbl-s">检索只剩“12%”“1.0mD”孤立数字。</text>
+          <text x="38" y="152" class="s-mono">→ 需要表格原子保护 + 表头续写</text>
+
+          <rect x="450" y="20" width="390" height="155" fill="rgba(15,107,96,.04)" stroke="rgba(15,107,96,.25)"/>
+          <text x="468" y="48" class="s-ttl">02 · 缩写与全称割裂</text>
+          <text x="468" y="78" class="s-lbl">NMR</text><text x="530" y="78" class="s-lbl">核磁共振测井</text>
+          <path d="M468 90 C500 110,530 110,560 90" stroke="#0f6b60" stroke-width="1.2" fill="none" stroke-dasharray="4 4"/>
+          <text x="468" y="128" class="s-lbl-s">通用句向量没学过这组缩写，</text>
+          <text x="468" y="146" class="s-lbl-s">跨文档向量距离不集中。</text>
+          <text x="468" y="166" class="s-mono">→ 需要同义词典 + 同义边</text>
+
+          <rect x="20" y="205" width="390" height="155" fill="rgba(42,90,134,.04)" stroke="rgba(42,90,134,.25)"/>
+          <text x="38" y="233" class="s-ttl">03 · 多跳因果断裂</text>
+          <circle cx="58" cy="270" r="10" fill="rgba(42,90,134,.1)" stroke="rgba(42,90,134,.4)"/><text x="58" y="274" text-anchor="middle" class="s-mono">A</text>
+          <circle cx="180" cy="270" r="10" fill="rgba(42,90,134,.1)" stroke="rgba(42,90,134,.4)"/><text x="180" y="274" text-anchor="middle" class="s-mono">B</text>
+          <circle cx="302" cy="270" r="10" fill="rgba(42,90,134,.1)" stroke="rgba(42,90,134,.4)"/><text x="302" y="274" text-anchor="middle" class="s-mono">C</text>
+          <path d="M68 270 H170M190 270 H292" stroke="#2a5a86" stroke-width="1.2" marker-end="url(#ar4)"/>
+          <defs><marker id="ar4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#2a5a86"/></marker></defs>
+          <text x="38" y="304" class="s-lbl-s">A 块说“NMR 反演孔隙度”，B 块才说</text>
+          <text x="38" y="322" class="s-lbl-s">“孔隙度≥12% 判 Ⅰ 类”，向量 Top-K 只取一块。</text>
+          <text x="38" y="344" class="s-mono">→ 需要图游走 + 多跳证据</text>
+
+          <rect x="450" y="205" width="390" height="155" fill="rgba(154,116,32,.04)" stroke="rgba(154,116,32,.25)"/>
+          <text x="468" y="233" class="s-ttl">04 · 一词多义串台</text>
+          <rect x="468" y="250" width="92" height="32" class="s-box-g"/><text x="514" y="271" text-anchor="middle" class="s-lbl">砂岩（岩石）</text>
+          <rect x="586" y="250" width="92" height="32" class="s-box-g"/><text x="632" y="271" text-anchor="middle" class="s-lbl">砂岩（储层）</text>
+          <path d="M560 266 H586" stroke="#b0431f" stroke-width="1.2" stroke-dasharray="3 3"/>
+          <text x="468" y="304" class="s-lbl-s">同名不同义被合并成一个节点，</text>
+          <text x="468" y="322" class="s-lbl-s">关系与属性互相污染。</text>
+          <text x="468" y="344" class="s-mono">→ 需要 entity_id + 非破坏性同义边</text>
+        </svg>
+        <figcaption><span class="fno">FIG.05</span>四个翻车现场不是四个“小 bug”，而是四种结构性缺口：版面、词法、拓扑、语义身份。</figcaption>
+      </figure>
+
+      <h3>3.1 四个场景，用一句话说清</h3>
+      <div class="grid g2">
+        <div class="card rust"><h5>① 表格与阈值被切碎</h5><p>工程判定常常是“温度 &gt; 120℃ 且孔隙度 ≥ 12% 且渗透率 ≥ 1.0mD → Ⅰ类储层”。固定窗口一切，数字和条件分家，模型只看到“12%”，不知道它属于哪个列、哪个前提。</p></div>
+        <div class="card teal"><h5>② 缩写与全称语义割裂</h5><p>现场文档同时写 <code>NMR</code> 和“核磁共振测井”。通用多语言模型未必把它们拉到同一个语义邻域；如果只靠向量，可能一条都召不回。</p></div>
+        <div class="card blue"><h5>③ 多跳因果跨段断裂</h5><p>A 段说“NMR 通过 T2 谱反演有效孔隙度”，B 段才说“有效孔隙度 ≥ 12% 判定 Ⅰ 类”。正确答案需要 A+B 拼起来，但 Top-K 往往只取最像的一段。</p></div>
+        <div class="card gold"><h5>④ 一词多义与同名异类</h5><p>“砂岩”在岩石分类里是岩石，在储层评价里是储层类型。直接按名字合并节点，两个含义的属性、关系、阈值会互相污染，且不可逆。</p></div>
+      </div>
+
+      <h3>3.2 为什么“加大 Top-K”救不了？</h3>
+      <p>加大 K 会把更多噪声一起拉进来。表格场景里，多拉几段仍然是“孤立数字”；多跳场景里，多拉几段可能把无关主题也带进来；一词多义场景里，多拉几段只会让两个“砂岩”更容易混在一起。真正的问题是<strong>证据的结构没有被保留</strong>，不是数量不够。</p>
+
+      <div class="pull">不是向量不行，是“只靠向量”不行。<small>每一种失效，都需要一种结构来补：版面结构、父子结构、事实结构、图结构。</small></div>
+
+      <h3>3.3 本项目的四个补丁</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>翻车点</th><th>补丁</th><th>一句话原理</th><th>去哪章看</th></tr></thead>
+          <tbody>
+            <tr><td>表格切碎</td><td>OCR 坐标聚类 + 表格原子保护 + 表头续写</td><td>先把散落的词块按坐标还原成表，再让表格不被切开</td><td><a href="#c4">第 04 章</a> / <a href="#c5">第 05 章</a></td></tr>
+            <tr><td>缩写割裂</td><td>领域词典 + 非破坏性同义边</td><td>不合并节点，只加一条可回滚的“同义边”</td><td><a href="#c7">第 07 章</a></td></tr>
+            <tr><td>多跳断裂</td><td>HyperFact + 局部 PPR + Small-to-Big</td><td>把完整事实和原文块连成图，让能量沿事实走</td><td><a href="#c6">第 06 章</a> / <a href="#c8">第 08 章</a></td></tr>
+            <tr><td>一词多义</td><td><code>entity_id = hash(type+name)</code> + 消歧三态</td><td>同名不同类从主键上就分开；灰区交给 LLM 判</td><td><a href="#c7">第 07 章</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note warn"><span class="label">设计原则</span><p>不是为了“看起来像 GraphRAG”而堆模块。每个模块都必须对应一个可复现的失败案例；如果某个模块删掉后指标不变，它就不该留在主链路。</p></div>
+
+      <details class="qa"><summary>自测：为什么“多跳”不能靠把 hop_depth 调大解决？</summary><div class="a"><p>调大 hop_depth 会扩大邻域，但也会把大量无关分支拉进来；更关键的是，纯图遍历是硬边，遇到缩写未命中就断。PPR 是软扩散，可以在图不完整时仍保留概率；两者不是一回事。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c4">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">04</div>
+        <div><div class="ch-kicker">LAYOUT OCR</div><h2 class="ch-title">OCR：一张扫描表，怎么变成可检索的 Markdown</h2></div>
+      </div>
+      <p class="ch-lead">很多 RAG 教程默认“文档已经是干净文本”。但工业手册常常是扫描 PDF：表格是图片，列与列之间没有空格，OCR 一读就变成一锅粥。这一章讲项目里的“坐标聚类 TSV 表格还原”——一个不引入重型版面模型、却能把规则表格救回来的轻量算法。</p>
+
+      <div class="scene"><span class="label">SCENE · 一张储层分类表</span><p>原表有四列：岩性、孔隙度、渗透率、储层等级。直接 <code>image_to_string()</code> 可能输出成一行：<code>岩性 孔隙度 渗透率 等级 细砂岩 12 1.0 Ⅰ类 中砂岩 8 0.5 Ⅱ类</code>。人眼能猜，但检索系统不知道“12”属于孔隙度还是渗透率。表格结构在 OCR 那一步就已经丢了。</p></div>
+
+      <h3>4.1 先别急着 OCR：PDF 输入防线</h3>
+      <p>项目先做四件事，避免“后面全错”：</p>
+      <div class="steps">
+        <div class="step"><h5>校验参数与文件</h5><p>DPI 必须在 72–600 之间；文件必须存在且非空。否则直接抛 <code>InputError</code>，不静默产出空白页。</p></div>
+        <div class="step"><h5>拒绝加密 PDF</h5><p>检查 <code>is_encrypted</code>；加密文档直接拒绝，避免“密码错但看起来像空文档”的误判。</p></div>
+        <div class="step"><h5>按 DPI 渲染为图片</h5><p><code>scale = dpi / 72</code>，用 PyMuPDF 把每页渲染成 RGB 图。DPI 越高越清晰，但内存与 OCR 时间也越高。</p></div>
+        <div class="step"><h5>分离内嵌插图 + 大文件拆分</h5><p>按 <code>xref</code> 提取 PDF 原生图片；几百页的大文件先用 <code>pdf_to_200pages.py</code> 按页窗口拆分，避免一次持有几百张高分辨率位图。</p></div>
+      </div>
+
+      <h3>4.2 核心：OCR 词块不是“文本”，是“带坐标的矩形”</h3>
+      <p><code>pytesseract.image_to_data()</code> 返回的不是一段字符串，而是一组词块，每个词块带有 <code>left, top, width, height, text</code>。这就是常说的 TSV 式版面数据：每个词都知道自己“在哪”。</p>
+      <div class="tw">
+        <table>
+          <thead><tr><th>字段</th><th>含义</th><th>在算法里做什么</th></tr></thead>
+          <tbody>
+            <tr><td><code>left</code></td><td>词块左上角 x</td><td>判断列与列之间有没有足够大的横向间隙</td></tr>
+            <tr><td><code>top</code></td><td>词块左上角 y</td><td>判断两个词是否在同一条水平基线上</td></tr>
+            <tr><td><code>width / height</code></td><td>词块宽高</td><td>算全页词高中位数 <code>median_h</code>，再推出动态容差</td></tr>
+            <tr><td><code>text</code></td><td>识别出的词</td><td>填进单元格；同一单元格内的词按规则拼接</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 440" role="img" aria-label="OCR 坐标聚类还原表格">
+          <rect x="40" y="40" width="780" height="300" fill="#fff" stroke="#d9d1c2"/>
+          <text x="60" y="30" class="s-mono">一页扫描图：词块很多，但每个词都有 (x, y, w, h)</text>
+          <path d="M60 78 H800" stroke="#d9d1c2"/>
+          <text x="80" y="68" class="s-ttl-s">岩性</text><text x="240" y="68" class="s-ttl-s">孔隙度</text><text x="410" y="68" class="s-ttl-s">渗透率</text><text x="560" y="68" class="s-ttl-s">等级</text>
+          <rect x="70" y="88" width="110" height="28" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.35)"/><text x="80" y="107" class="s-lbl">细砂岩</text>
+          <rect x="230" y="88" width="58" height="28" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.35)"/><text x="238" y="107" class="s-lbl">12</text>
+          <rect x="400" y="88" width="58" height="28" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.35)"/><text x="408" y="107" class="s-lbl">1.0</text>
+          <rect x="550" y="88" width="58" height="28" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.35)"/><text x="558" y="107" class="s-lbl">Ⅰ类</text>
+          <rect x="70" y="132" width="110" height="28" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.35)"/><text x="80" y="151" class="s-lbl">中砂岩</text>
+          <rect x="230" y="132" width="58" height="28" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.35)"/><text x="238" y="151" class="s-lbl">8</text>
+          <rect x="400" y="132" width="58" height="28" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.35)"/><text x="408" y="151" class="s-lbl">0.5</text>
+          <rect x="550" y="132" width="58" height="28" fill="rgba(176,67,31,.07)" stroke="rgba(176,67,31,.35)"/><text x="558" y="151" class="s-lbl">Ⅱ类</text>
+          <path d="M70 180 H790" stroke="#d9d1c2" stroke-dasharray="4 4"/>
+          <text x="60" y="205" class="s-mono">按 y 聚成行：同一行词块的 top 差 ≤ y_tol</text>
+          <path d="M70 230 H790" stroke="#d9d1c2" stroke-dasharray="4 4"/>
+          <text x="60" y="255" class="s-mono">按 x 间隙切列：相邻词块 gap ≥ col_gap 就开新单元格</text>
+          <path d="M70 280 H790" stroke="#d9d1c2" stroke-dasharray="4 4"/>
+          <text x="60" y="305" class="s-mono">连续 ≥2 行、每行 ≥2 列、列数差 ≤1 → 判定为表格区域</text>
+
+          <rect x="40" y="360" width="360" height="54" fill="rgba(15,107,96,.04)" stroke="rgba(15,107,96,.25)"/>
+          <text x="56" y="382" class="s-lbl">median_h = 20px</text>
+          <text x="56" y="401" class="s-lbl-s">y_tol = max(6, 20 × 0.65) = 13px</text>
+          <rect x="420" y="360" width="400" height="54" fill="rgba(176,67,31,.04)" stroke="rgba(176,67,31,.25)"/>
+          <text x="436" y="382" class="s-lbl">col_gap = max(24, 20 × 2.0) = 40px</text>
+          <text x="436" y="401" class="s-lbl-s">细砂岩 与 12 的间隙 ≥40 → 分成两个单元格</text>
+        </svg>
+        <figcaption><span class="fno">FIG.06</span>坐标聚类不是“识别文字”，而是“先恢复文字的几何关系，再把几何关系翻译成表格结构”。</figcaption>
+      </figure>
+
+      <h3>4.3 三个参数，决定它能不能读懂表</h3>
+      <div class="grid g3">
+        <div class="card teal"><div class="num">01</div><h5><code>median_h</code></h5><p>全页词块高度的中位数。用它做尺度基准，避免不同页面分辨率导致固定阈值失效。</p><div class="tiny">项目里取 max(10, median)</div></div>
+        <div class="card rust"><div class="num">02</div><h5><code>y_tol = 0.65 × median_h</code></h5><p>同一行词块的 y 差小于这个容差，就认为在同一条基线上。太小会把一行拆成两行，太大会把上下行粘在一起。</p><div class="tiny">项目里 min 6px</div></div>
+        <div class="card gold"><div class="num">03</div><h5><code>col_gap = 2.0 × median_h</code></h5><p>相邻词块的水平间隙超过这个门限，才切新单元格。太小会把“细 砂 岩”拆散，太大会把两列粘成一列。</p><div class="tiny">项目里 min 24px</div></div>
+      </div>
+      <p>这两个阈值都是<strong>相对词高</strong>的动态阈值，不是写死的像素。原因很直观：同样的表格，200dpi 和 300dpi 渲染出来词块大小不同；固定 10px 在低分辨率下可能有效，在高分辨率下就太紧。</p>
+
+      <h3>4.4 从“行/列”到 Markdown：判定与合成</h3>
+      <div class="steps">
+        <div class="step"><h5>行聚类</h5><p>按 <code>(top, left)</code> 排序；如果当前词与当前行中心的 y 差超过 <code>y_tol</code>，就结束上一行、开新行；否则并入当前行，并用滑动平均更新行中心。</p></div>
+        <div class="step"><h5>列切分</h5><p>同一行内按 x 排序；若 <code>x1 - prev_x2 ≥ col_gap</code>，说明中间有足够空白，开新单元格；否则把词拼进当前单元格。英文词之间补空格，中文词直接相连。</p></div>
+        <div class="step"><h5>表格判定</h5><p>扫描连续行：如果连续 ≥2 行、每行列数 ≥2、且相邻行列数差 ≤1，就判定为表格。首行当表头，自动生成 <code>| --- |</code> 分隔行，右侧缺列补空。</p></div>
+        <div class="step"><h5>普通行回退</h5><p>不满足表格条件的行，按空格拼回普通正文。这样同一套 OCR 结果既能还原表，也不会把正文误判成表。</p></div>
+      </div>
+
+      <pre><code><span class="c"># OCR 直接输出（结构已丢）</span>
+岩性 孔隙度 渗透率 等级 细砂岩 12 1.0 Ⅰ类 中砂岩 8 0.5 Ⅱ类
+
+<span class="c"># 坐标聚类 + 表格判定后</span>
+| 岩性 | 孔隙度 | 渗透率 | 等级 |
+| --- | --- | --- | --- |
+| 细砂岩 | 12 | 1.0 | Ⅰ类 |
+| 中砂岩 | 8 | 0.5 | Ⅱ类 |</code></pre>
+
+      <h3>4.5 为什么不用 PaddleOCR PP-Structure / MinerU？</h3>
+      <p>不是“轻量一定更好”，而是当前部署约束下的取舍：部门级单机 CPU、希望零新增重型权重、规则网格表占多数。坐标聚类只依赖 Tesseract 的词块输出，不引入 GPU 版面模型；2 页全栅格表实测 <code>2.154s</code>，30 个 HTML 切分块 100% 续表头。</p>
+      <div class="note warn"><span class="label">边界要诚实</span><p>它假设“单栏阅读顺序 + 规则网格 + 相邻行列数稳定”。遇到多栏混排、跨行/跨列合并单元格、旋转页、中文低质量扫描，坐标聚类会失效。工程演进方向是：先做竖向投影切多栏，再对无框线复杂表引入 Table Transformer / VLM；这些属于 Gate C，不是当前已完成的能力。</p></div>
+
+      <details class="qa"><summary>自测：为什么不能只用 <code>image_to_string</code>，再按空格 split 成列？</summary><div class="a"><p>因为 OCR 输出里的空格数量不稳定：中文词之间可能没有空格，列间可能只隔一个空格，单元格内的英文又可能被拆成多个词。按空格 split 会把“细砂岩”拆开，或把“1.0 Ⅰ类”粘错。坐标是比空格更可靠的结构信号。</p></div></details>
+      <details class="qa"><summary>自测：<code>y_tol</code> 设得太大或太小，各会发生什么？</summary><div class="a"><p>太大：上下两行被粘成一行，表头和第一行数据混在一起；太小：同一行里稍微上下抖动的词被拆成两行，列数波动，表格判定失败。所以它需要相对词高动态设置。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c5">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">05</div>
+        <div><div class="ch-kicker">CHUNKING</div><h2 class="ch-title">切分：为什么父块 1500，子块只有 100</h2></div>
+      </div>
+      <p class="ch-lead">切分是 RAG 里最“反直觉”的一步：块太大，向量被稀释、检索不准；块太小，上下文断裂、模型读不懂。项目的答案是<strong>双层</strong>：用 100 token 的子块去“精准找到”，用 1500 token 的父块去“完整读懂”。</p>
+
+      <div class="scene"><span class="label">SCENE · 被截断的最后 20 个 token</span><p>嵌入模型 <code>paraphrase-multilingual-MiniLM-L12-v2</code> 的窗口只有 128 token。旧代码把子块设成 300 token，还在前面加了一段“文档 + 章节”的面包屑。模型只看到前 128 token，后面的“渗透率 ≥ 1.0mD”被<strong>静默截断</strong>——不报错，但检索时永远召不回这段关键条件。</p></div>
+
+      <h3>5.1 Token 不是字：先理解“模型怎么数数”</h3>
+      <p>人按“字”数，模型按 token 数。一个中文词可能是一个 token，也可能被拆成两三个；英文单词、数字、标点也各有切法。所以“300 个汉字”不等于“300 token”，更不等于“能塞进 128 窗口”。项目直接加载模型自己的 <code>tokenizer.json</code> 来数，而不是用“字符数除以 2”这类估算。</p>
+      <div class="note gold"><span class="label">关键细节</span><p>要数的是 <code>contextual_text</code>，也就是“面包屑 + 子块正文”，不是单独的 <code>child.text</code>。因为送进向量模型和 BM25 的，是带面包屑的完整文本。</p></div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 300" role="img" aria-label="128 token 预算">
+          <rect x="40" y="70" width="780" height="86" fill="#fff" stroke="#d9d1c2"/>
+          <rect x="40" y="70" width="170" height="86" fill="rgba(176,67,31,.1)" stroke="rgba(176,67,31,.35)"/>
+          <text x="54" y="100" class="s-ttl">面包屑</text>
+          <text x="54" y="120" class="s-lbl-s">[文档: 测井手册 | 章节: 3.2]</text>
+          <text x="54" y="139" class="s-mono">prefix_tokens ≈ 28</text>
+          <rect x="210" y="70" width="430" height="86" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.35)"/>
+          <text x="224" y="100" class="s-ttl">子块正文预算</text>
+          <text x="224" y="120" class="s-lbl-s">effective_budget = max(32, 100 − 28) = 72</text>
+          <text x="224" y="139" class="s-mono">overlap 最多 20，不能把预算吃穿</text>
+          <rect x="640" y="70" width="180" height="86" fill="rgba(154,116,32,.08)" stroke="rgba(154,116,32,.35)"/>
+          <text x="654" y="100" class="s-ttl">窗口余量</text>
+          <text x="654" y="120" class="s-lbl-s">contextual_text ≤ 100</text>
+          <text x="654" y="139" class="s-mono">模型上限 128，留 28 安全垫</text>
+          <path d="M40 178 H820" stroke="#d9d1c2"/>
+          <text x="40" y="202" class="s-lbl-s">为什么不是把 128 塞满？child_target=100 是“目标”，128 是“硬上限”；</text>
+          <text x="40" y="222" class="s-lbl-s">留余量给不同 tokenizer 的边界差异和章节标题长度波动。</text>
+          <text x="40" y="252" class="s-mono">公式：child_limit = min(child_target_tokens, target_tokens)</text>
+          <text x="40" y="272" class="s-mono">effective_budget = max(32, child_limit − prefix_tokens)</text>
+        </svg>
+        <figcaption><span class="fno">FIG.07</span>128 token 是行李箱，面包屑先占 28，正文只能拿 72；不是“正文 100 + 面包屑 28 = 128”这么简单。</figcaption>
+      </figure>
+
+      <h3>5.2 父子块：用“便签”找，用“整页”读</h3>
+      <div class="grid g2">
+        <div class="card teal"><h5>Child Chunk · 便签</h5><p>约 100 token，带 20 token 重叠，前面加文档/章节面包屑。它像贴在书页上的便签：小、聚焦、适合做向量与 BM25 的精确匹配。</p></div>
+        <div class="card gold"><h5>Parent Chunk · 整页</h5><p>512–1500 token，保留完整段落、表格与前后条件。它不直接参与细粒度匹配，而是等子块命中后，被“回填”给 LLM 阅读。</p></div>
+      </div>
+      <p>这就是 Small-to-Big（小找大）：先用小块的精准度找到位置，再用大块的完整度作答。只用小块的缺点是“断章取义”；只用大块的缺点是“向量被稀释、匹配不准”。父子结构把两个需求拆开。</p>
+
+      <figure class="fig">
+        <svg viewBox="0 0 820 300" role="img" aria-label="父子块与 Small-to-Big">
+          <rect x="40" y="48" width="330" height="190" fill="#fcf9f2" stroke="#d9d1c2"/>
+          <text x="56" y="72" class="s-ttl">Parent Chunk（1500 上限）</text>
+          <path d="M56 86 H354" stroke="#e8e1d3"/>
+          <text x="56" y="108" class="s-lbl-s">3.2 核磁共振测井</text>
+          <text x="56" y="128" class="s-lbl-s">NMR 通过 T2 谱反演有效孔隙度……</text>
+          <text x="56" y="148" class="s-lbl-s">当有效孔隙度 ≥ 12% 且渗透率 ≥ 1.0mD 时，</text>
+          <text x="56" y="168" class="s-lbl-s">判定为Ⅰ类有效储层。</text>
+          <rect x="56" y="188" width="290" height="34" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.3)"/>
+          <text x="70" y="210" class="s-mono">child 1：NMR → T2 → 孔隙度</text>
+          <rect x="410" y="48" width="370" height="190" fill="rgba(15,107,96,.04)" stroke="rgba(15,107,96,.25)"/>
+          <text x="426" y="72" class="s-ttl">Child Chunk（100 目标）</text>
+          <rect x="426" y="90" width="338" height="34" class="s-box-t"/><text x="440" y="112" class="s-mono">[文档: 手册 | 章节: 3.2] NMR 通过 T2…</text>
+          <rect x="426" y="132" width="338" height="34" class="s-box-t"/><text x="440" y="154" class="s-mono">[文档: 手册 | 章节: 3.2] 有效孔隙度 ≥ 12%…</text>
+          <rect x="426" y="174" width="338" height="34" class="s-box-t"/><text x="440" y="196" class="s-mono">[文档: 手册 | 章节: 3.2] 渗透率 ≥ 1.0mD…</text>
+          <path d="M410 145 C390 145,380 145,360 145" class="s-arrow"/>
+          <text x="410" y="240" class="s-lbl-s">命中 child 后，沿 parent_chunk_id 回填整段父块</text>
+          <text x="410" y="260" class="s-mono">Small-to-Big：小块的召回精度 + 大块的阅读上下文</text>
+        </svg>
+        <figcaption><span class="fno">FIG.08</span>子块负责“找到”，父块负责“读懂”。不要把两者混成一个中等大小的块。</figcaption>
+      </figure>
+
+      <h3>5.3 表格不能被切开：原子保护与表头续写</h3>
+      <p>表格是有“列语义”的：<code>12</code> 只有和“孔隙度”这个表头在一起才有意义。项目把表格当成原子段，尽量整块放进父块；如果表格本身超过块上限，就按行切片，并在<strong>每一个后续切片顶部强制重复表头 + 分隔线</strong>。</p>
+      <div class="compare">
+        <div class="bad"><h5>错误切法</h5><p>切片 2 只有数据行：<code>| 中砂岩 | 8 | 0.5 | Ⅱ类 |</code>。检索到它时，模型不知道 8 是孔隙度还是渗透率。</p></div>
+        <div class="good"><h5>正确切法</h5><p>每个切片都带表头：<code>| 岩性 | 孔隙度 | 渗透率 | 等级 |</code> + <code>| --- |</code> + 数据行。数据行永远自带列名语境。</p></div>
+      </div>
+      <p>实测中，30 个 HTML 切分块 100% 续表头。这个数字看起来小，但它保证的是“表格中后段不会变成无主数字”。</p>
+
+      <h3>5.4 <code>chunk_id</code>：为什么不能用数组下标？</h3>
+      <p>如果块 ID 是 <code>chunk_0, chunk_1, ...</code>，只要文档开头插入一段，后面所有 ID 都会漂移：断点续传的检查点对不上，历史引用也失效。项目的做法是用<strong>来源、层级、字符跨度、文本哈希</strong>生成稳定 ID。</p>
+      <div class="formula">chunk_id = sha256(source_doc + level + char_start:char_end + text)[:16] <span>chunker.py 的实际签名；Manifest 2.0 再纳入 doc_version / chunk_version</span></div>
+      <p>它保证：同一份文档、同一次切分策略、同一段文本，重跑得到同一个 ID；断电重跑不会因为“第几次循环”而变。注意它<strong>不是</strong>“内容寻址到可以忽略位置”的魔法：文档前部增删仍会改变后续块的字符跨度，所以版本替换要用 doc_version 隔离，而不是指望旧 ID 自动复用。</p>
+
+      <div class="note"><span class="label">本章先记住</span><p>切分不是“按 500 字切一刀”，而是“让检索单元足够聚焦，让生成单元足够完整，并让表格/标题/ID 这些结构信息不在切分时丢失”。</p></div>
+
+      <details class="qa"><summary>自测：为什么子块要加“面包屑”，而不是只放正文？</summary><div class="a"><p>因为同一句话在不同章节含义不同。“3.2 核磁共振测井”下的“截至值”与“4.1 防喷器试压”下的“截止值”不是一回事。面包屑把文档与章节语境注入子块，提升跨文档、跨章节的区分度；但它占 token，所以必须从预算里扣除。</p></div></details>
+      <details class="qa"><summary>自测：父块越大越好吗？</summary><div class="a"><p>不是。父块太大，LLM 的上下文会被无关段落占满，且“Lost in the Middle”会让中间证据被忽略。项目给 512–1500 的范围，并对信息密集的手册建议下调到 800，避免一个父块堆太多章节。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c6">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">06</div>
+        <div><div class="ch-kicker">EXTRACTION</div><h2 class="ch-title">抽取：AC 自动机护边界，HyperFact 保条件，EDC 管同名</h2></div>
+      </div>
+      <p class="ch-lead">切好块之后，下一步是把“自然语言”变成“结构化知识”。但这里有两个坑：专业复合词被 LLM 分词切碎；传统三元组把条件、数值、前提全丢掉。项目用三层来解决：AC 自动机护词、HyperFact 保整句、EDC 规范类型。</p>
+
+      <div class="scene"><span class="label">SCENE · “高速离心机轴承”被切成三截</span><p>LLM 的 BPE/SentencePiece 分词器不认识“高速离心机轴承”这个复合术语，可能把它拆成“高速 / 离心 / 机 / 轴承”。抽取时模型只看到“轴承”，于是把“高速离心机”的属性错挂到普通轴承上。术语边界一破，后面的实体、关系、图全都歪。</p></div>
+
+      <h3>6.1 AC 自动机：一次扫描，同时找几千个术语</h3>
+      <p>AC 自动机（Aho–Corasick）是多模式字符串匹配算法。你可以把它想成一张“术语高速公路网”：从根节点出发，按字符走；走不通时，沿着 <strong>fail 指针</strong>跳到“最长的、仍然是某个术语前缀的后缀”继续走。这样不用对每个术语都重新扫一遍全文。</p>
+      <div class="grid g3">
+        <div class="card teal"><div class="num">01</div><h5>Trie：词典变成树</h5><p>把“离心机轴承”“高速离心机轴承”等术语逐字插入树。共享前缀只存一份，所以几千个术语也不会爆内存。</p></div>
+        <div class="card rust"><div class="num">02</div><h5>Fail 指针：走错就跳</h5><p>当前路径匹配失败时，不回到根，而是跳到“最长后缀”节点。它让总扫描接近 O(文本长度 + 命中数)。</p></div>
+        <div class="card gold"><div class="num">03</div><h5>最长优先：避免短词抢戏</h5><p>“高速离心机轴承”和“离心机轴承”都命中时，选更长的。短词被长词覆盖，不重复标注。</p></div>
+      </div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 360" role="img" aria-label="AC 自动机最长匹配">
+          <rect x="30" y="30" width="800" height="70" fill="#fff" stroke="#d9d1c2"/>
+          <text x="48" y="60" class="s-mono">原文：</text>
+          <text x="108" y="60" class="s-lbl">高速离心机轴承温度异常，检查离心机轴承润滑。</text>
+          <rect x="106" y="38" width="164" height="26" fill="rgba(176,67,31,.12)" stroke="rgba(176,67,31,.45)"/>
+          <text x="118" y="57" class="s-mono">高速离心机轴承</text>
+          <rect x="330" y="38" width="116" height="26" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.3)"/>
+          <text x="340" y="57" class="s-mono">离心机轴承</text>
+          <text x="48" y="120" class="s-lbl-s">词典里同时有“高速离心机轴承”和“离心机轴承”；长词优先，短词不重复标注。</text>
+          <path d="M30 140 H830" stroke="#e8e1d3"/>
+
+          <text x="30" y="170" class="s-ttl">Trie 的最短直觉</text>
+          <circle cx="60" cy="210" r="13" class="s-box"/><text x="60" y="214" text-anchor="middle" class="s-mono">根</text>
+          <circle cx="130" cy="210" r="13" class="s-box"/><text x="130" y="214" text-anchor="middle" class="s-mono">离</text>
+          <circle cx="200" cy="210" r="13" class="s-box"/><text x="200" y="214" text-anchor="middle" class="s-mono">心</text>
+          <circle cx="270" cy="210" r="13" class="s-box"/><text x="270" y="214" text-anchor="middle" class="s-mono">机</text>
+          <circle cx="340" cy="210" r="13" class="s-box"/><text x="340" y="214" text-anchor="middle" class="s-mono">轴</text>
+          <circle cx="410" cy="210" r="13" class="s-box-a"/><text x="410" y="214" text-anchor="middle" class="s-mono">承</text>
+          <path d="M73 210 H117M143 210 H187M213 210 H257M283 210 H327M353 210 H397" class="s-line"/>
+          <text x="430" y="214" class="s-mono">命中“离心机轴承”</text>
+          <circle cx="130" cy="270" r="13" class="s-box"/><text x="130" y="274" text-anchor="middle" class="s-mono">离</text>
+          <circle cx="200" cy="270" r="13" class="s-box"/><text x="200" y="274" text-anchor="middle" class="s-mono">心</text>
+          <circle cx="270" cy="270" r="13" class="s-box"/><text x="270" y="274" text-anchor="middle" class="s-mono">机</text>
+          <circle cx="340" cy="270" r="13" class="s-box"/><text x="340" y="274" text-anchor="middle" class="s-mono">轴</text>
+          <circle cx="410" cy="270" r="13" class="s-box-a"/><text x="410" y="274" text-anchor="middle" class="s-mono">承</text>
+          <path d="M143 270 H187M213 270 H257M283 270 H327M353 270 H397" class="s-line"/>
+          <path d="M60 223 C70 250,100 270,117 270" stroke="#9a7420" stroke-width="1.1" stroke-dasharray="4 4"/>
+          <text x="430" y="274" class="s-mono">更长的“高速离心机轴承”分支</text>
+          <text x="30" y="318" class="s-lbl-s">实际树还包含“高 → 速 → 离 …”分支；上图为了讲清 fail 指针，省略了“高/速”节点。</text>
+          <text x="30" y="338" class="s-mono">fail 指针 = 匹配失败时，跳到“最长后缀”继续，而不是回到根。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.09</span>AC 自动机不重新扫全文，而是沿着树走；走不通就沿 fail 指针跳。长词优先，短词让位。</figcaption>
+      </figure>
+
+      <h4>为什么还要 NFKC 和偏移映射？</h4>
+      <p>原文里可能有全角数字、全角字母、繁简混排。NFKC 归一化会把“ＮＭＲ”变成“NMR”，但会改变字符位置。项目在归一化的同时建立 <code>index_map</code>，把“归一化后的下标”映射回“原始文本的下标”，这样标注<span style="font-family:var(--serif)">【术语】</span>时不会标错位置。渲染只发生在送给 LLM 的临时副本，原始 <code>Chunk.text</code> 和偏移记录不被污染，<code>restore_text()</code> 可 0 误差还原。</p>
+
+      <h3>6.2 HyperFact：一条“带条件的完整事实”，不是三根断掉的边</h3>
+      <p>传统 SPO 三元组是 (主语, 谓语, 宾语)。它适合“张三—是—工程师”这种简单关系，但遇到工程判定就会散架：</p>
+      <div class="compare">
+        <div class="bad"><h5>SPO 拆法：条件丢了</h5><p><code>(温度, &gt;, 120℃)</code><br><code>(有效孔隙度, 判定, Ⅰ类储层)</code><br>“温度 &gt; 120℃”和“孔隙度 ≥ 12%”之间的“且”关系没了；“Ⅰ类”的前提也没了。</p></div>
+        <div class="good"><h5>HyperFact：整句冻结</h5><p>一个 Fact 节点保存完整 statement：“温度 &gt; 120℃ 且矿化度正常时，细砂岩有效孔隙度 ≥ 12% 且渗透率 ≥ 1.0mD，判定为Ⅰ类有效储层。”同时连向所有实体与原文块。</p></div>
+      </div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 390" role="img" aria-label="SPO 与 HyperFact 对比">
+          <text x="30" y="34" class="s-ttl">传统 SPO：三根边，条件散落</text>
+          <circle cx="80" cy="94" r="24" class="s-box"/><text x="80" y="98" text-anchor="middle" class="s-mono">温度</text>
+          <circle cx="240" cy="94" r="24" class="s-box"/><text x="240" y="98" text-anchor="middle" class="s-mono">&gt;120℃</text>
+          <path d="M104 94 H216" class="s-line"/><text x="160" y="84" text-anchor="middle" class="s-mono">&gt;</text>
+          <circle cx="80" cy="180" r="24" class="s-box"/><text x="80" y="184" text-anchor="middle" class="s-mono">孔隙度</text>
+          <circle cx="240" cy="180" r="24" class="s-box"/><text x="240" y="184" text-anchor="middle" class="s-mono">Ⅰ类</text>
+          <path d="M104 180 H216" class="s-line"/><text x="160" y="170" text-anchor="middle" class="s-mono">判定</text>
+          <text x="30" y="238" class="s-lbl-s">两个三元组各自成立，但“且”“矿化度正常”</text>
+          <text x="30" y="258" class="s-lbl-s">这些前提没有地方存，检索时容易断章取义。</text>
+          <text x="30" y="288" class="s-mono">→ 条件越多，SPO 越碎</text>
+
+          <rect x="420" y="48" width="390" height="280" fill="rgba(15,107,96,.04)" stroke="rgba(15,107,96,.25)"/>
+          <text x="438" y="76" class="s-ttl">HyperFact：一个事实节点连所有参与者</text>
+          <rect x="492" y="128" width="240" height="66" fill="rgba(154,116,32,.08)" stroke="rgba(154,116,32,.4)"/>
+          <text x="612" y="152" text-anchor="middle" class="s-ttl-s">Fact</text>
+          <text x="612" y="171" text-anchor="middle" class="s-mono">statement + qualifiers</text>
+          <text x="612" y="187" text-anchor="middle" class="s-mono">+ evidence</text>
+          <circle cx="460" cy="94" r="24" class="s-box-t"/><text x="460" y="98" text-anchor="middle" class="s-mono">细砂岩</text>
+          <circle cx="460" cy="228" r="24" class="s-box-t"/><text x="460" y="232" text-anchor="middle" class="s-mono">孔隙度</text>
+          <circle cx="760" cy="94" r="24" class="s-box-t"/><text x="760" y="98" text-anchor="middle" class="s-mono">渗透率</text>
+          <circle cx="760" cy="228" r="24" class="s-box-t"/><text x="760" y="232" text-anchor="middle" class="s-mono">Ⅰ类储层</text>
+          <path d="M484 104 C510 110,516 128,540 140" stroke="#0f6b60" stroke-width="1.2" fill="none"/>
+          <path d="M484 218 C510 212,516 194,540 182" stroke="#0f6b60" stroke-width="1.2" fill="none"/>
+          <path d="M736 104 C710 110,704 128,684 140" stroke="#0f6b60" stroke-width="1.2" fill="none"/>
+          <path d="M736 218 C710 212,704 194,684 182" stroke="#0f6b60" stroke-width="1.2" fill="none"/>
+          <text x="438" y="270" class="s-lbl-s">qualifiers 里存：温度 &gt; 120℃、矿化度正常、</text>
+          <text x="438" y="289" class="s-lbl-s">孔隙度 ≥ 12%、渗透率 ≥ 1.0mD。</text>
+          <text x="438" y="312" class="s-mono">检索时整条事实一起走，不会只剩一个数字。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.10</span>SPO 像把一句话剪成三截；HyperFact 像把整句话装进一个透明文件袋，再伸出线连所有实体和原文。</figcaption>
+      </figure>
+
+      <p>项目里的 Fact 不只是“文本”，还带 <code>entities[]</code>、<code>qualifiers{}</code>、<code>evidence</code>、<code>chunk_id</code>、<code>confidence</code>。它既是图节点，也是可被向量检索的单元：<code>fact_vec_*</code> 索引就是给 Fact 的 statement 做 embedding。</p>
+
+      <h3>6.3 EDC：Extract → Define → Canonicalize</h3>
+      <p>LLM 抽取最头疼的是“类型自由发挥”：同一个东西，这次叫“岩石类型”，下次叫“岩性”，再下次叫“logging”。EDC 是三步收口：</p>
+      <div class="steps">
+        <div class="step"><h5>Extract · 先抽出来</h5><p>让模型输出实体、关系、事实；不要一上来就要求它完全按 schema，否则容易漏抽。先保证召回，再规范。</p></div>
+        <div class="step"><h5>Define · 给每个实体一句“当前语境定义”</h5><p><code>context_definition</code> 不是通用百科定义，而是“它在这段话里指什么”。例如“砂岩”在储层段里指“储层类型”，在岩性段里指“岩石”。这句话后面用于消歧。</p></div>
+        <div class="step"><h5>Canonicalize · 把自由类型收敛到标准标签</h5><p>依次做精确小写匹配 → 同义类型词簇映射 → 允许表子串双向最长匹配。比如“岩石类型”“岩性”都收敛到 <code>岩石</code>；“测井项目”“logging”收敛到 <code>测井方法</code>。</p></div>
+      </div>
+      <p>然后还要做关系校验：按 <code>allow_free</code> 拦截白名单外编造的关系；按 <code>relation_schemas</code> 检查主宾类型是否匹配。比如“设备—使用—参数”可能合法，“参数—使用—设备”就应被过滤。若 LLM 返回缺 <code>entities</code>/<code>relations</code> 的非法载荷，系统会带着精确失败原因<strong>自动重试一次</strong>，仍失败则中止当前块并保留断点，不把半截 JSON 写进图。</p>
+
+      <h3>6.4 DeepSeekAdapter 的四道保险</h3>
+      <p>抽取是并发跑的（<code>max_concurrent=4</code>），Web 端还可能多任务并存。适配器要防止“并发把状态搞乱、限流把服务打爆、失败把整批拖死”。</p>
+      <div class="tw">
+        <table>
+          <thead><tr><th>机制</th><th>生活比喻</th><th>解决什么问题</th></tr></thead>
+          <tbody>
+            <tr><td><code>threading.local</code></td><td>每个收银员一本自己的小账本</td><td>线程 A 的 <code>last_request_id</code> 不会写到线程 B 的统计里</td></tr>
+            <tr><td><code>BoundedSemaphore</code></td><td>店里最多同时进来 4 个客人</td><td>限制全进程在途 HTTP 请求，防止并发把 API 打到限流</td></tr>
+            <tr><td>jitter + 指数退避</td><td>失败后随机错峰再来，不一起挤门</td><td>429/5xx 时避免“惊群”重试；<code>0.25×2^attempt</code> 封顶 1s，再加随机抖动</td></tr>
+            <tr><td>熔断 + 备援</td><td>保险丝烧了就换备用电路</td><td>连续失败 5 次、冷却 30s；熔断打开后 <code>/readyz</code> 可见，或路由到 <code>backup_base_url</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>另外还有三级 JSON 修复：去 Markdown fence → 正则去掉尾逗号 → 未闭合括号自动补齐。它不是“万能修复”，而是把常见的格式噪声挡在 Pydantic 校验之前；结构仍不对就报 <code>LLM_SCHEMA_ERROR</code>。</p>
+
+      <details class="qa"><summary>自测：为什么不能把 LLM 返回的自由类型直接写进图？</summary><div class="a"><p>同一个概念会出现多种标签，图里就会分裂成多个类型节点，查询、统计、关系校验全乱。EDC 的 Canonicalize 把自由标签收敛到域配置的标准类型；同时保留 <code>context_definition</code> 以区分同名不同义。</p></div></details>
+      <details class="qa"><summary>自测：HyperFact 和“把整段原文塞进图”有什么区别？</summary><div class="a"><p>整段原文是“块”，没有结构化条件；HyperFact 是从原文抽出的<strong>原子事实</strong>，带 statement、qualifiers、entities、evidence，能独立检索、独立连边。父块保完整，Fact 保结构，两者分工。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c7">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">07</div>
+        <div><div class="ch-kicker">GRAPH & LIFECYCLE</div><h2 class="ch-title">建图：超图、同义边、版本化索引、V2 原子替换</h2></div>
+      </div>
+      <p class="ch-lead">建图不是“把实体和关系画成一张网”这么简单。真正的难点是：同名不同义怎么办？同义但不等价怎么办？换模型后索引怎么不串？文档更新到一半崩了，线上还能不能查？这一章讲项目怎么把“图”做成一个可回滚、可替换、可恢复的知识库。</p>
+
+      <div class="scene"><span class="label">SCENE · 两个都叫“砂岩”的家伙</span><p>一个“砂岩”是岩石类型，另一个“砂岩”是储层类型。旧方案按 <code>name</code> 合并节点，结果岩石的粒度、储层的孔隙度、两套关系全缠在一起。更糟的是，合并是删节点、重写边，误判后无法拆回。项目改用 <code>entity_id = hash(type + name)</code> 从主键上隔离，再用非破坏性同义边处理“确实同义”的情况。</p></div>
+
+      <h3>7.1 超图拓扑：4 类节点 + 6 类关系</h3>
+      <figure class="fig big">
+        <svg viewBox="0 0 860 400" role="img" aria-label="4 类节点 6 类关系">
+          <rect x="40" y="50" width="180" height="62" class="s-box-g"/>
+          <text x="130" y="76" text-anchor="middle" class="s-ttl">Parent Chunk</text>
+          <text x="130" y="96" text-anchor="middle" class="s-mono">完整段落 / 表格</text>
+          <rect x="40" y="170" width="180" height="62" class="s-box-t"/>
+          <text x="130" y="196" text-anchor="middle" class="s-ttl">Child Chunk</text>
+          <text x="130" y="216" text-anchor="middle" class="s-mono">contextual_text + vector</text>
+          <rect x="40" y="290" width="180" height="62" class="s-box-a"/>
+          <text x="130" y="316" text-anchor="middle" class="s-ttl">Fact（HyperFact）</text>
+          <text x="130" y="336" text-anchor="middle" class="s-mono">statement + qualifiers</text>
+          <rect x="600" y="110" width="180" height="62" class="s-box-b"/>
+          <text x="690" y="136" text-anchor="middle" class="s-ttl">Entity A</text>
+          <text x="690" y="156" text-anchor="middle" class="s-mono">entity_id = hash(type+name)</text>
+          <rect x="600" y="230" width="180" height="62" class="s-box-b"/>
+          <text x="690" y="256" text-anchor="middle" class="s-ttl">Entity B</text>
+          <text x="690" y="276" text-anchor="middle" class="s-mono">canonical_type</text>
+
+          <path d="M130 170 V120" class="s-line"/><text x="140" y="145" class="s-mono">CHILD_OF</text>
+          <path d="M220 190 C300 190,320 160,360 150" stroke="#b0431f" stroke-width="1.2" fill="none"/>
+          <text x="280" y="180" class="s-mono">FROM_CHUNK</text>
+          <path d="M130 290 C130 260,130 250,130 240" class="s-line"/><text x="140" y="265" class="s-mono">FROM_CHUNK</text>
+          <path d="M220 315 C360 315,400 260,600 260" stroke="#2a5a86" stroke-width="1.2" fill="none"/>
+          <text x="390" y="305" class="s-mono">INVOLVES</text>
+          <path d="M220 80 C360 80,420 130,600 130" stroke="#9a7420" stroke-width="1.2" fill="none"/>
+          <text x="380" y="105" class="s-mono">APPEARS_IN</text>
+          <path d="M690 172 C690 190,690 200,690 220" class="s-line"/><text x="700" y="200" class="s-mono">RELATES /</text><text x="700" y="215" class="s-mono">SYNONYM_OF / IS_A</text>
+          <text x="600" y="330" class="s-mono">关系边可带 weight / chunk_ids / evidence</text>
+          <text x="40" y="380" class="s-lbl-s">读图顺序：原文块 → 子块 → 事实 → 实体；边不是装饰，是检索时能量可以走的通道。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.11</span>项目不是“实体—实体”扁平图，而是“块—事实—实体”混合超图。Fact 是带条件的原子事实节点，不是边。</figcaption>
+      </figure>
+
+      <h3>7.2 主键：先让同名不同义“从身份证上分开”</h3>
+      <div class="formula">entity_id = sha256(canonical_type + name)[:16] <span>类型不同 → ID 不同 → 不会被 (entity_id, graph) 唯一键覆盖</span></div>
+      <p>数据库唯一键也从早期的 <code>(name, graph)</code> 升级为 <code>(entity_id, graph)</code>；Chunk 用 <code>(chunk_id, graph)</code>，Fact 用 <code>(fact_id, graph)</code>。这样“砂岩(岩石)”和“砂岩(储层)”可以同时存在，各自带自己的 <code>context_definition</code>、关系和事实。</p>
+      <p><code>graph</code> 属性是社区版 Neo4j 里的逻辑隔离：同一张物理库可以放多个知识库，每条查询都带 <code>graph = $graph</code>。这也是为什么项目坚持固定 Cypher 模板，而不是让 LLM 自由写 Text-to-Cypher：一旦漏掉 <code>$graph</code>，就可能跨库穿透。</p>
+
+      <h3>7.3 非破坏性同义边：三路递增置信度</h3>
+      <p>“同义”不是一个二选一，而是三个状态：<strong>确实是同一个实体</strong>（same_entity）、<strong>是上下位关系</strong>（is_a）、<strong>不确定</strong>（abstain）。项目用三路漏斗，把便宜、可靠的判断放前面，把贵的 LLM 判断留到灰区。</p>
+      <div class="tw">
+        <table>
+          <thead><tr><th>路线</th><th>触发条件</th><th>动作</th><th>例子</th></tr></thead>
+          <tbody>
+            <tr><td><strong>路 1 · 词典</strong></td><td>领域 <code>abbreviations</code> 精确匹配</td><td>建 <code>:SYNONYM_OF {weight:0.98}</code></td><td><code>NMR</code> ↔ 核磁共振测井</td></tr>
+            <tr><td><strong>路 2 · 向量</strong></td><td>实体名 + 上下文定义的余弦 ≥ 0.88，且不是“修饰上下位”</td><td>直接建同义边</td><td>两种写法的“防喷器”</td></tr>
+            <tr><td><strong>路 3 · LLM 灰区</strong></td><td>向量 ≥ 0.72，或 2-gram Jaccard ≥ 0.45，或疑似上下位</td><td>带原文证据 + 1-hop 邻域，判 same / is_a / abstain</td><td><code>砂岩</code> vs <code>细砂岩</code> → is_a</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><code>_is_modifier_subsumption()</code> 专门拦“短词是长词后缀”的陷阱：<code>砂岩</code> 是 <code>细砂岩</code> 的后缀，但它们是上下位，不是同义。高向量相似也不能直接合并，必须交给 LLM 看上下文与邻域。</p>
+      <div class="grid g3">
+        <div class="card teal"><h5>same_entity</h5><p>两个名字指向同一个东西。建一条带 <code>run_id</code> 的同义边，PPR 可以沿边走，但节点仍各自保留。</p></div>
+        <div class="card gold"><h5>is_a</h5><p>“细砂岩是一种砂岩”。建有向 <code>:IS_A</code>，不合并；检索时可以沿上下位扩展，但不会把属性混在一起。</p></div>
+        <div class="card rust"><h5>abstain</h5><p>证据不足，不猜。进 <code>review_queue</code>，人工或后续批次再判。少一条边，好过污染整张图。</p></div>
+      </div>
+      <p>每次增量建边都绑定一个全局 <code>run_id</code>；如果这一批判错了，<code>rollback_run(run_id)</code> 可以秒级删除整批边，再 <code>bump_graph_version()</code> 让在线缓存立即失效。这是“可回滚”的关键：错的不是节点，只是边。</p>
+
+      <h3>7.4 版本化向量索引：换模型不串书架</h3>
+      <p>向量索引的名字里带模型指纹和维度，例如：</p>
+      <pre><code>entity_vec_paraphrase_multilingual_minilm_l12_v2_384
+chunk_vec_paraphrase_multilingual_minilm_l12_v2_384
+fact_vec_paraphrase_multilingual_minilm_l12_v2_384</code></pre>
+      <p>这就像图书馆给“同一本书的不同译本”分书架：模型换了、维度变了，旧索引不会被新查询误用。Neo4j 5.x 有一个硬约束：同一个 <code>(Label, property)</code> 上不能同时存在两个不同名字的向量索引，否则报 <code>EquivalentSchemaRuleAlreadyExists</code>。项目因此提供两条路径：</p>
+      <div class="steps">
+        <div class="step"><h5>透明发现</h5><p><code>_find_existing_schema_index()</code> 查 <code>SHOW VECTOR INDEXES</code>，如果已有同 Schema 且维度一致的索引，就复用它，不重复建。</p></div>
+        <div class="step"><h5>维度硬校验</h5><p>维度不一致时明确报 <code>INDEX_DIMENSION_MISMATCH</code>，不静默降级，避免“查询能跑但结果全错”。</p></div>
+        <div class="step"><h5>迁移工具</h5><p><code>main.py migrate-indexes --drop-legacy</code>：先安全 DROP 旧固定名索引，再重建三类版本化索引，并等待它们进入 <code>ONLINE</code>。</p></div>
+      </div>
+
+      <h3>7.5 Manifest 2.0：为什么“先写新、再翻转、最后删旧”</h3>
+      <p>文档更新最危险的做法是：先删 V1，再抽 V2。如果 V2 抽到一半崩了，线上就出现知识真空。项目用“影子预写 + 单事务翻转 + 零残留 GC”：</p>
+      <figure class="fig big">
+        <svg viewBox="0 0 860 360" role="img" aria-label="V1 到 V2 原子替换">
+          <defs><marker id="ar5" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#b0431f"/></marker></defs>
+          <rect x="30" y="70" width="180" height="60" class="s-box-t"/>
+          <text x="120" y="96" text-anchor="middle" class="s-ttl">V1 在线</text>
+          <text x="120" y="116" text-anchor="middle" class="s-mono">is_active = true</text>
+          <rect x="250" y="70" width="200" height="60" class="s-box-g"/>
+          <text x="350" y="96" text-anchor="middle" class="s-ttl">V2 影子预写</text>
+          <text x="350" y="116" text-anchor="middle" class="s-mono">is_active = false</text>
+          <rect x="490" y="70" width="160" height="60" class="s-box"/>
+          <text x="570" y="96" text-anchor="middle" class="s-ttl">抽块 / 抽取</text>
+          <text x="570" y="116" text-anchor="middle" class="s-mono">向量 / 校验</text>
+          <rect x="690" y="70" width="140" height="60" class="s-box-a"/>
+          <text x="760" y="96" text-anchor="middle" class="s-ttl">原子翻转</text>
+          <text x="760" y="116" text-anchor="middle" class="s-mono">单事务</text>
+          <path d="M210 100 H240" class="s-arrow" marker-end="url(#ar5)"/>
+          <path d="M450 100 H480" class="s-arrow" marker-end="url(#ar5)"/>
+          <path d="M650 100 H680" class="s-arrow" marker-end="url(#ar5)"/>
+          <path d="M760 130 V170" class="s-arrow" marker-end="url(#ar5)"/>
+          <text x="690" y="192" class="s-lbl-s">V1 is_active=false</text>
+          <text x="690" y="210" class="s-lbl-s">V2 is_active=true</text>
+          <path d="M760 225 V270" class="s-arrow" marker-end="url(#ar5)"/>
+          <text x="620" y="292" class="s-lbl-s">GC：删 V1 专属节点</text>
+          <text x="620" y="310" class="s-mono">共享实体 / 共享边保留</text>
+          <text x="30" y="210" class="s-lbl-s">任何一步失败：V1 仍 active，线上不中断；</text>
+          <text x="30" y="230" class="s-lbl-s">V2 留作断点，修好后继续，不用从头再抽。</text>
+          <text x="30" y="270" class="s-mono">原则：先保证“有书可读”，再换书，最后扔旧书。</text>
+          <path d="M30 325 H830" class="s-dash"/>
+        </svg>
+        <figcaption><span class="fno">FIG.12</span>V1→V2 不是“先删后建”，而是“新书先排好架、再换牌子、最后清旧书”。</figcaption>
+      </figure>
+
+      <h4>原子写：为什么不是“直接写 JSON”？</h4>
+      <p>检查点文件如果写到一半断电，会留下半个 JSON，下次解析直接崩。项目用 <code>atomic_json()</code>：先写 <code>.tmp</code>，<code>flush + fsync</code> 确保落盘，再用 <code>os.replace()</code> 原子替换。效果是：任何时刻读到的文件，要么是完整的上一版，要么是完整的下一版，不会是“半截”。</p>
+      <p>Manifest 2.0 的状态机大致是：<code>extracting → validating → building → embedding → resolution_review → publishing → completed</code>。重跑时若 <code>config_hash</code>、模型、维度、<code>chunk_version</code> 或产物 checksum 与当前不一致，会抛 <code>ConflictVersionError</code>，拒绝盲目复用旧中间态。</p>
+      <p>20 次子进程强杀覆盖 6 个阶段，最终图谱 SHA256 与正常入库一致（<code>5e31009a860f</code>）。靠的是三个幂等支柱：内容哈希 ID、<code>MERGE (id, graph)</code>、原子 JSON。</p>
+
+      <details class="qa"><summary>自测：为什么同义边比“合并节点”更安全？</summary><div class="a"><p>合并节点是有损的：属性、关系、上下文定义被揉在一起，误判后很难拆。同义边保留两个节点，只增加一条带权重和 <code>run_id</code> 的边；检索时能沿边穿透，出错时能按批次删除。</p></div></details>
+      <details class="qa"><summary>自测：V2 预写时，用户查询会看到未完成的新内容吗？</summary><div class="a"><p>不会。V2 的 <code>is_active=false</code>，所有在线查询只读 <code>is_active=true</code> 的节点。只有全部向量就绪、单事务翻转后，V2 才对外可见。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c8">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">08</div>
+        <div><div class="ch-kicker">HIPPORAG 2 · LOCAL PPR</div><h2 class="ch-title">召回：本地稀疏 PPR 到底在做什么</h2></div>
+      </div>
+      <p class="ch-lead">这是整份手册里最容易被“术语化”的一节。很多人看到“本地稀疏 PPR”就背定义，但不知道它到底在算什么。我们先把 PageRank 还原成“随机冲浪者”，再把“个性化”和“本地”两个词拆开，最后落到项目的矩阵、权重和 0.55。</p>
+
+      <div class="scene"><span class="label">SCENE · 一个问题，证据散在三个地方</span><p>问题：“NMR 的有效孔隙度达到多少，才算Ⅰ类储层？”证据 A 说“NMR 通过 T2 谱反演有效孔隙度”，证据 B 说“有效孔隙度 ≥ 12%”，证据 C 说“Ⅰ类储层要求渗透率 ≥ 1.0mD”。三句话不在同一个 chunk，纯向量 Top-K 很可能只取到 A。PPR 要做的，是从 A 出发，沿着“事实/实体/原文”的边，把 B、C 也带到高分区。</p></div>
+
+      <h3>8.1 先看整条召回流水线</h3>
+      <figure class="fig big">
+        <svg viewBox="0 0 860 390" role="img" aria-label="HippoRAG 2 召回流水线">
+          <defs><marker id="ar6" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#b0431f"/></marker></defs>
+          <rect x="30" y="50" width="150" height="66" class="s-box-a"/>
+          <text x="105" y="76" text-anchor="middle" class="s-ttl">改写后的 Query</text>
+          <text x="105" y="96" text-anchor="middle" class="s-mono">编码 1 次</text>
+          <path d="M180 83 H212" class="s-arrow" marker-end="url(#ar6)"/>
+          <rect x="214" y="38" width="190" height="90" class="s-box-t"/>
+          <text x="309" y="62" text-anchor="middle" class="s-ttl">Chunk</text>
+          <text x="309" y="82" text-anchor="middle" class="s-mono">Dense + BM25 → RRF</text>
+          <text x="309" y="100" text-anchor="middle" class="s-mono">子块 + 父块</text>
+          <rect x="214" y="148" width="190" height="90" class="s-box-g"/>
+          <text x="309" y="172" text-anchor="middle" class="s-ttl">Fact</text>
+          <text x="309" y="192" text-anchor="middle" class="s-mono">Dense + BM25 → RRF</text>
+          <text x="309" y="210" text-anchor="middle" class="s-mono">→ 识别记忆过滤</text>
+          <rect x="214" y="258" width="190" height="90" class="s-box-b"/>
+          <text x="309" y="282" text-anchor="middle" class="s-ttl">Entity</text>
+          <text x="309" y="302" text-anchor="middle" class="s-mono">Dense + BM25 → RRF</text>
+          <text x="309" y="320" text-anchor="middle" class="s-mono">辅助种子</text>
+          <path d="M404 83 H440 M404 193 H440 M404 303 H440" class="s-arrow" marker-end="url(#ar6)"/>
+          <rect x="442" y="120" width="160" height="150" fill="rgba(154,116,32,.07)" stroke="rgba(154,116,32,.4)"/>
+          <text x="522" y="148" text-anchor="middle" class="s-ttl">本地稀疏 PPR</text>
+          <text x="522" y="170" text-anchor="middle" class="s-mono">种子分布 v</text>
+          <text x="522" y="190" text-anchor="middle" class="s-mono">M ∈ R^(N×N)</text>
+          <text x="522" y="210" text-anchor="middle" class="s-mono">damping = 0.55</text>
+          <text x="522" y="230" text-anchor="middle" class="s-mono">30 步 / tol 1e-6</text>
+          <text x="522" y="250" text-anchor="middle" class="s-mono">图能量扩散</text>
+          <path d="M602 193 H634" class="s-arrow" marker-end="url(#ar6)"/>
+          <rect x="636" y="120" width="190" height="150" class="s-box-t"/>
+          <text x="731" y="148" text-anchor="middle" class="s-ttl">Small-to-Big</text>
+          <text x="731" y="170" text-anchor="middle" class="s-mono">child → parent</text>
+          <text x="731" y="190" text-anchor="middle" class="s-mono">fact → 原文块</text>
+          <text x="731" y="210" text-anchor="middle" class="s-mono">父块打分汇总</text>
+          <text x="731" y="230" text-anchor="middle" class="s-mono">top 30+ 候选</text>
+          <text x="731" y="250" text-anchor="middle" class="s-mono">交给 Cross-Encoder</text>
+          <text x="30" y="370" class="s-lbl-s">三路双通道：Chunk / Fact / Entity 各自“稠密 + 关键词”，再用 RRF 合成；PPR 只在图拓扑上做二次扩散。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.13</span>HippoRAG 2 不是“一个更大的向量检索”，而是“多对象、多通道召回 → 排名融合 → 图上游走 → 父块回填”的组合。</figcaption>
+      </figure>
+
+      <h3>8.2 从 PageRank 到 PPR：一个随机冲浪者的故事</h3>
+      <p>PageRank 的经典画面是：一个随机冲浪者在网页之间点链接。他每到一个页面，就随机点一个出链；某些页面被访问的概率高，就被认为更重要。PPR（Personalized PageRank）只改一件事：<strong>冲浪者不是随机跳到全网任意页面，而是跳回“与问题相关的种子节点”</strong>。所以它算的不是“全网权威度”，而是“相对于这个问题的局部重要性”。</p>
+      <div class="formula">p<sup>(t+1)</sup> = α · M · p<sup>(t)</sup> + (1 − α) · v <span>α = 阻尼系数；M = 归一化转移矩阵；v = 种子分布</span></div>
+      <p>项目里 <code>α = 0.55</code>。直觉是：冲浪者每一步有 <strong>55%</strong> 的概率沿一条边继续走，有 <strong>45%</strong> 的概率跳回查询种子。这个“跳回”很关键：它让能量始终围绕问题，不会像经典 PageRank 那样跑到全网远端。</p>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 430" role="img" aria-label="随机冲浪者在图上扩散">
+          <defs><marker id="ar7" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#b0431f"/></marker></defs>
+          <rect x="30" y="40" width="800" height="300" fill="#fff" stroke="#d9d1c2"/>
+          <circle cx="150" cy="180" r="34" fill="rgba(176,67,31,.1)" stroke="rgba(176,67,31,.5)"/>
+          <text x="150" y="176" text-anchor="middle" class="s-ttl">Fact A</text>
+          <text x="150" y="194" text-anchor="middle" class="s-mono">种子 1.0</text>
+          <circle cx="330" cy="110" r="30" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.4)"/>
+          <text x="330" y="106" text-anchor="middle" class="s-lbl">NMR</text>
+          <text x="330" y="124" text-anchor="middle" class="s-mono">0.6</text>
+          <circle cx="330" cy="250" r="30" fill="rgba(15,107,96,.08)" stroke="rgba(15,107,96,.4)"/>
+          <text x="330" y="246" text-anchor="middle" class="s-lbl">孔隙度</text>
+          <text x="330" y="264" text-anchor="middle" class="s-mono">0.5</text>
+          <circle cx="510" cy="110" r="30" fill="rgba(42,90,134,.08)" stroke="rgba(42,90,134,.4)"/>
+          <text x="510" y="106" text-anchor="middle" class="s-lbl">T2 谱</text>
+          <text x="510" y="124" text-anchor="middle" class="s-mono">0.3</text>
+          <circle cx="510" cy="250" r="30" fill="rgba(42,90,134,.08)" stroke="rgba(42,90,134,.4)"/>
+          <text x="510" y="246" text-anchor="middle" class="s-lbl">Ⅰ类储层</text>
+          <text x="510" y="264" text-anchor="middle" class="s-mono">0.22</text>
+          <circle cx="690" cy="180" r="30" fill="rgba(154,116,32,.08)" stroke="rgba(154,116,32,.4)"/>
+          <text x="690" y="176" text-anchor="middle" class="s-lbl">渗透率</text>
+          <text x="690" y="194" text-anchor="middle" class="s-mono">0.12</text>
+          <circle cx="790" cy="300" r="26" fill="rgba(176,67,31,.05)" stroke="rgba(176,67,31,.25)"/>
+          <text x="790" y="296" text-anchor="middle" class="s-lbl">砂岩</text>
+          <text x="790" y="314" text-anchor="middle" class="s-mono">0.03</text>
+          <path d="M184 180 C220 180,250 130,298 114" class="s-arrow" marker-end="url(#ar7)"/>
+          <path d="M184 180 C220 180,250 230,298 246" class="s-arrow" marker-end="url(#ar7)"/>
+          <path d="M360 110 C400 110,420 110,478 110" stroke="#b0431f" stroke-width="1" fill="none" stroke-dasharray="4 4"/>
+          <path d="M360 250 C400 250,420 250,478 250" stroke="#b0431f" stroke-width="1" fill="none" stroke-dasharray="4 4"/>
+          <path d="M540 250 C580 250,620 210,660 188" class="s-arrow" marker-end="url(#ar7)"/>
+          <path d="M720 180 C750 220,760 270,770 290" stroke="#b0431f" stroke-width="1" fill="none" stroke-dasharray="4 4"/>
+          <text x="118" y="238" class="s-mono">45% 跳回种子</text>
+          <path d="M150 214 C150 280,90 300,90 330" stroke="#b0431f" stroke-width="1.2" fill="none" stroke-dasharray="4 4"/>
+          <path d="M90 340 C90 360,150 360,150 350" stroke="#b0431f" stroke-width="1.2" fill="none" stroke-dasharray="4 4"/>
+          <text x="54" y="362" class="s-lbl-s">每一步：55% 沿边走</text>
+          <text x="54" y="380" class="s-lbl-s">45% 回到 query 种子</text>
+          <text x="30" y="410" class="s-mono">图中数字是“示意能量”，不是某次真实查询的输出；重点是：越靠近种子、越有事实支撑的节点分越高。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.14</span>PPR 像一群只在问题附近活动的冲浪者：他们沿证据链走，但会被不断拉回起点。离题越远，能量越少。</figcaption>
+      </figure>
+
+      <h4>“本地”和“稀疏”分别指什么？</h4>
+      <div class="grid g2">
+        <div class="card teal"><h5>本地 · Local</h5><p>不是在全网/全库上跑，而是在当前图谱的快照上跑；种子来自本次查询。未来超大图会改成“只抽 2-hop 子图”再跑局部 PPR，避免全图拉边。</p></div>
+        <div class="card gold"><h5>稀疏 · Sparse</h5><p>图里大多数节点之间没有边，转移矩阵绝大多数是 0。用 <code>scipy.sparse.csr_matrix</code> 只存非零边，矩阵乘法接近 O(边数)，不是 O(N²)。</p></div>
+      </div>
+
+      <h3>8.3 边权不是随便设的：防止“砂岩”劫持全图</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>边</th><th>项目权重</th><th>直觉</th></tr></thead>
+          <tbody>
+            <tr><td>Fact ↔ Chunk（<code>FROM_CHUNK</code>）</td><td><strong>1.2</strong></td><td>事实与原文强绑定；沿它走，能量会回到“产生这条事实的母块”</td></tr>
+            <tr><td>Fact ↔ Entity（<code>INVOLVES</code>）</td><td><strong>1.0</strong></td><td>事实的所有参与者都该被带到，但不应该压过原文</td></tr>
+            <tr><td>Child ↔ Parent（<code>CHILD_OF</code>）</td><td><strong>1.0</strong></td><td>小块命中后，自然流向完整父块</td></tr>
+            <tr><td>Entity ↔ Entity（<code>SYNONYM_OF</code>）</td><td>边属性 weight，如 0.98 / ≥0.88</td><td>同义桥可以穿透，但权重反映置信度</td></tr>
+            <tr><td>Entity ↔ Entity（<code>RELATES</code> / <code>IS_A</code>）</td><td><strong>0.85</strong></td><td>关系与上下位有用，但比事实弱</td></tr>
+            <tr><td>Entity ↔ Chunk（<code>APPEARS_IN</code>）</td><td><strong>0.6</strong></td><td>只是“出现过”的共现，最容易把高频词扩散到全库，所以压低</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>为什么把 <code>Entity↔Chunk</code> 压到 0.6？因为“砂岩”“孔隙度”这种词可能出现在 80% 的段落里。如果共现边权重高，一提到“砂岩”，能量就会瞬间淹没几十个无关段落——这就是 <strong>Hub Hijacking（枢纽劫持）</strong>。项目逼着能量优先沿“事实 → 原文”走，而不是沿“名词 → 所有出现过它的块”走。</p>
+
+      <h3>8.4 为什么是 0.55，而不是网页 PageRank 的 0.85？</h3>
+      <p>经典 PageRank 想衡量“全网权威”，所以让冲浪者走得很远；知识问答想衡量“与当前问题的局部相关”，所以要把冲浪者拉回来。0.55 表示 45% 的概率跳回种子：1 跳邻居保留高能量，2 跳同义/因果桥还能穿透，3–4 跳以后快速衰减，天然抑制远端噪声。</p>
+      <div class="note gold"><span class="label">一个可验算的直觉</span><p>如果连续 3 步都不跳回，概率是 <code>0.55³ ≈ 16.6%</code>；也就是说，大部分能量在 3 步内已经被“拉回”或“分掉”。这就是“局部”的数学体现。</p></div>
+
+      <h3>8.5 识别记忆：先筛掉“看起来相关但没用”的事实</h3>
+      <p>Fact 双路召回后，可能有一些“词面很像、实际无关”的候选。识别记忆过滤器（RecognitionMemoryFilter）会在 PPR 之前做一次自适配门槛：</p>
+      <div class="formula">floor = max(min_score × best, best × relative_ratio) <span>低于 floor 的候选被剔除；至少保留 1 条，避免全灭</span></div>
+      <p>它的作用像“出发前先看地图，只带可能用得到的线索”。如果把噪声 Fact 当种子，PPR 会沿着错误边把能量扩散到整片无关区域。CPU 在线路径里，为了避免和后面的 Cross-Encoder 重复阻塞，识别记忆用 RRF 分数做轻量门槛；有 GPU 或显式 reranker 时才用 Cross-Encoder 精筛。</p>
+
+      <h3>8.6 Small-to-Big：把子块和事实的分数，折算回父块</h3>
+      <p>PPR 算完，分数散在 child、fact 上；最终要给 LLM 读的是 parent。项目用加权汇总：</p>
+      <div class="formula">score(parent) = max<sub>child</sub>(chunk_rrf × 4.0 + ppr_chunk × 3.0) + Σ<sub>fact</sub>(ppr_fact × 3.0 + recognition × 0.5)</div>
+      <p>不用死记系数，只要理解：<strong>子块 RRF 负责“初始相关性”，PPR 负责“图上的多跳证据”，Fact 负责“条件与原文支撑”</strong>。三者都折算到父块，再交给 Cross-Encoder 精排。</p>
+
+      <h3>8.7 大图怎么办：20,000 节点的回退线</h3>
+      <p>项目在内存里为 Chunk/Fact/Entity 各建一个 <code>float32</code> 稠密矩阵，查询时只编码一次 query，然后三次矩阵点积。超过 20,000 行时，<code>_build_dense_matrix()</code> 返回 <code>None</code>，检索自动切回 Neo4j 原生 HNSW 向量索引 + Lucene 全文索引，仍然只拉局部活跃节点进入下游。它不会“崩”，但全图 PPR 在超大企业图上应改为局部子图抽取，这是 Gate C 的演进方向。</p>
+
+      <details class="qa"><summary>自测：PPR 和“从实体出发做 2 跳邻居查询”有什么区别？</summary><div class="a"><p>邻居查询是硬边界：只返回固定跳数内的节点，边不存在就断。PPR 是软概率：每一步都有概率沿边走，也有概率跳回种子；即使图缺一条边，仍可通过其他路径保留部分能量。它输出的是“重要性分布”，不是“路径集合”。</p></div></details>
+      <details class="qa"><summary>自测：为什么 PPR 的种子要同时放 Fact、Entity、Chunk？</summary><div class="a"><p>三路召回各有盲区：Chunk 可能字面很像但缺事实；Fact 可能条件完整但没覆盖原文；Entity 可能只是名字匹配。三类种子一起放，PPR 才能从不同入口把证据链连起来；权重再让 Fact 略高，保证条件优先。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c9">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">09</div>
+        <div><div class="ch-kicker">RERANK ENGINEERING</div><h2 class="ch-title">重排：中文 Cross-Encoder 与 CPU 微批</h2></div>
+      </div>
+      <p class="ch-lead">粗召回给你 30–60 条候选，精排要在这堆里挑出最值得给 LLM 读的 10 来条。问题是：中文 Cross-Encoder 很准，但也很贵——2.78 亿参数，20 个并发在 CPU 上最初要 10 秒。这一章讲怎么把它压到 2.43 秒，而且不牺牲精度。</p>
+
+      <div class="scene"><span class="label">SCENE · 20 个用户同时提问</span><p>SLO 是 P95 &lt; 2500ms。第一版真实中文重排跑出 <code>10,108.87ms</code>，不是“慢一点”，是“完全不可用”。团队不是换个更小的模型，而是逐层找瓶颈：线程争抢、重复打分、单推理锁、长文本 Padding、候选太多。</p></div>
+
+      <h3>9.1 为什么换成 bge-reranker-base？</h3>
+      <p>早期用 <code>ms-marco-MiniLM-L-6-v2</code>，词表几乎全是英文。中文输入大量映射到 <code>[UNK]</code>，打分自然不可信。项目换成 <code>BAAI/bge-reranker-base</code>（XLM-R 架构，2.78 亿参数），并加了一道语种护栏：如果配置成纯英文 <code>ms-marco-*</code> 却遇到中文，显式告警并降级，而不是吐出垃圾排序。</p>
+
+      <h3>9.2 “双重 Sigmoid”陷阱：一个让拒答门禁失效的 bug</h3>
+      <p><code>sentence_transformers.CrossEncoder</code> 加载 bge-reranker-base 时，内部已经挂了 <code>Sigmoid</code>，输出就是 [0,1] 概率。旧代码又对它套了一次 <code>_sigmoid()</code>，等于“把已经煮熟的饭再煮一遍”。</p>
+      <div class="formula">sigmoid(0.000037) = 1 / (1 + e<sup>−0.000037</sup>) ≈ 0.5000</div>
+      <p>负样本原本是 <code>0.000037</code>，二次压缩后被抬到 <code>0.5</code>；而拒答阈值是 <code>0.25</code>。结果：所有“不相关”的候选都越过了门槛，域外问题不再拒答，系统开始硬答。修复方案是 <code>normalize_scores()</code> 反射检查 <code>activation_fn</code> 的类名：如果已经是 <code>Sigmoid</code>，就直接截断到 [0,1]，不再套第二层；只有测试替身返回原始 logits 时才补 Sigmoid。</p>
+
+      <h3>9.3 10,108ms → 2,433.5ms：四层瓶颈，四次手术</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>阶段</th><th>瓶颈</th><th>手术</th><th>20 并发 P95</th></tr></thead>
+          <tbody>
+            <tr><td>基线</td><td>20 个线程全挤进未限流的识别记忆；OpenMP 线程核间震荡；单推理锁；400 字符 / 512 长度 FP32</td><td>先复现，不改算法</td><td><strong>10,108.87ms</strong></td></tr>
+            <tr><td>优化 1</td><td>4 个未命中请求仍在单锁后串行；缓存没分离读写</td><td>识别记忆加线程安全锁与缓存；INT8 动态量化；读写分离 LRU</td><td><strong>4,255.94ms</strong></td></tr>
+            <tr><td>优化 2</td><td>Stage-1 事实滤波和 Stage-2 精排重复跑 Cross-Encoder；长文本 Padding 浪费</td><td>取消重复打分；<code>max_seq_length=128</code>；150 字符截断；15ms 单飞微批</td><td><strong>2,716.59ms</strong></td></tr>
+            <tr><td>终版</td><td>批内长短不一，尾部争抢</td><td>25ms 微批窗口；按长度分桶；<code>batch_size=8</code>；CPU 只精排 <code>max(top_n+4,12)</code></td><td><strong>2,433.5ms</strong>（wall 2444.0）</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>精度保真：INT8 + 128 长度前后，正样本 <code>0.99990</code>、负样本 <code>0.00004</code> 基本不变，端到端吞吐提升近 4.2 倍。SLO 2500ms，最终余量 <strong>66.5ms</strong>——这不是“轻松达标”，是贴着线过。</p>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 330" role="img" aria-label="CPU 微批与长度分桶">
+          <text x="30" y="34" class="s-ttl">25ms 动态微批：把同时到达的请求合并成一次前向</text>
+          <rect x="30" y="54" width="250" height="90" fill="rgba(176,67,31,.04)" stroke="rgba(176,67,31,.25)"/>
+          <text x="46" y="78" class="s-lbl">请求 1（短）</text><text x="46" y="98" class="s-lbl">请求 2（短）</text><text x="46" y="118" class="s-lbl">请求 3（长）</text>
+          <path d="M280 99 H330" class="s-arrow"/>
+          <rect x="332" y="58" width="220" height="82" class="s-box-g"/>
+          <text x="442" y="82" text-anchor="middle" class="s-ttl">按总长度排序</text>
+          <text x="442" y="102" text-anchor="middle" class="s-mono">短 → 长，减少 Padding</text>
+          <text x="442" y="122" text-anchor="middle" class="s-mono">batch_size = 8</text>
+          <path d="M552 99 H602" class="s-arrow"/>
+          <rect x="604" y="58" width="220" height="82" class="s-box-t"/>
+          <text x="714" y="82" text-anchor="middle" class="s-ttl">单飞推理</text>
+          <text x="714" y="102" text-anchor="middle" class="s-mono">同一 pair 只算一次</text>
+          <text x="714" y="122" text-anchor="middle" class="s-mono">结果进 LRU 缓存</text>
+          <text x="30" y="188" class="s-lbl-s">为什么长度分桶比“大 batch”更快？</text>
+          <text x="30" y="210" class="s-lbl-s">Transformer 的计算量与批内最长序列的平方相关；一条长样本会把其余短样本全部 Pad 到同样长，</text>
+          <text x="30" y="230" class="s-lbl-s">做大量无效矩阵乘。按长度排序后，短样本批先算完，长样本批单独算，FLOPs 显著下降。</text>
+          <text x="30" y="270" class="s-mono">缓存命中：热查询毫秒放行；未命中：进入微批队列；同一 pair 并发：单飞去重。</text>
+          <path d="M30 300 H830" class="s-dash"/>
+        </svg>
+        <figcaption><span class="fno">FIG.15</span>微批不是“把 batch 调大”，而是“把同时到达的请求按长度整理好，再合并成小批”。</figcaption>
+      </figure>
+
+      <h3>9.4 为什么只精排 12 条，却申请 30+ 候选？</h3>
+      <p>粗召回 30+ 是为了两件事：给 RRF 足够的交汇面、给 PPR 足够的种子池。经过 PPR 与父块汇聚后，分数已经高度有序，Top 12–16 通常已覆盖正确父块；再把 30 条全送 CPU Cross-Encoder，只会把延迟翻倍。项目用 <code>max(top_n+4,12)</code> 截断，是“召回宽度”和“CPU 成本”的平衡，不是把粗召回白做。</p>
+
+      <div class="note warn"><span class="label">边界</span><p>2,433.5ms 是 20 并发、进程内 TestClient、真实 CPU INT8 的成绩，不是跨网络压测；66.5ms 余量很小，流量突增或模型冷启动会吃掉它。Gate C 才上 TEI/vLLM GPU 推理服务。</p></div>
+
+      <details class="qa"><summary>自测：为什么负样本 0.000037 经过二次 Sigmoid 会变成 0.5？</summary><div class="a"><p>Sigmoid 把任意实数压到 (0,1)，0 附近线性区斜率约 0.25。0.000037 几乎就是 0，sigmoid 后约 0.5。也就是说，二次压缩把“几乎不可能”变成了“五五开”，阈值 0.25 自然失效。</p></div></details>
+      <details class="qa"><summary>自测：INT8 量化为什么可能不掉精度？</summary><div class="a"><p>Transformer 的权重和激活有冗余，动态量化把线性层权重压到 8 位，推理时再反量化；对排序任务，分数相对顺序通常比绝对小数更稳健。项目实测正负样本分数几乎不变，但仍是“实测保真”，不是理论保证。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c10">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">10</div>
+        <div><div class="ch-kicker">GENERATION & GUARDS</div><h2 class="ch-title">生成：多轮改写、真流式 SSE、引用与忠实度门禁</h2></div>
+      </div>
+      <p class="ch-lead">检索把证据找来了，生成阶段要解决三个问题：多轮里“它”到底指谁？答案能不能边生成边显示？模型挂着真引用改数字，怎么拦？这一章把“生成”拆成“改写 → 组装 → 流式 → 双门禁”。</p>
+
+      <div class="scene"><span class="label">SCENE · 第二轮只问“它的耐温上限呢？”</span><p>如果直接把这句话丢给检索器，它会去搜“它”和“耐温上限”，结果召回到一堆无关设备。多轮 RAG 的第一步不是生成，而是<strong>把问题改写成可检索的完整句子</strong>：“35MPa 高压环形防喷器的耐温上限是多少？”</p></div>
+
+      <h3>10.1 多轮改写：先补全指代，再检索</h3>
+      <p>项目有两条路：规则兜底 + LLM 改写。规则层先保护“其它 / 其余 / 其中”这类固定词组，避免把“其它”替换成“砂岩他”；然后只对独立指代词（“它”“该”“上述”）替换成最近实体。LLM 层则在有历史时输出严格 JSON：</p>
+      <pre><code>{"rewritten_query": "35MPa 高压环形防喷器的耐温上限是多少？", "intent": "local"}</code></pre>
+      <p><code>local</code> 是“点杀型”问题，追求精确条款；<code>global</code> 是“综述型”问题，需要跨文档视角。识别为 global 时，粗召回池会扩大，Fact 种子增多，重排后还会按 <code>source_doc</code> 做轮询多样化，避免一篇最长文档垄断上下文。</p>
+      <div class="note warn"><span class="label">为什么检索前必须改写？</span><p>向量模型和 BM25 都只看传进去的那一条 query，不会自动读对话历史。你不改写，它们就真的拿“它”去搜。生成阶段再聪明，也救不了召回阶段搜错。</p></div>
+
+      <h3>10.2 组装上下文：只放“活跃版本”的证据</h3>
+      <p>重排后的每条路径带 <code>evidence_ids</code>，系统回查 Neo4j 时强制过滤 <code>is_active=true</code>：V1 已被 V2 替换的旧内容，绝不能出现在引用源里。然后按三段式拼装：</p>
+      <div class="grid g3">
+        <div class="card gold"><div class="num">01</div><h5>对话上下文</h5><p>只用于消解指代，明确标注“不作为证据”，防止模型把上一轮助手猜测当成原文。</p></div>
+        <div class="card teal"><div class="num">02</div><h5>综合路由提示</h5><p>global 问题提示“对比多文档来源”，并做 Round-Robin 分散，保证视角覆盖。</p></div>
+        <div class="card rust"><div class="num">03</div><h5>证据正文</h5><p>精排路径摘要 + 完整原文来源，截取 <code>context[:12000]</code>，每条带 <code>[chunk_id]</code>，要求逐条引用。</p></div>
+      </div>
+      <p>System Prompt 里还有一句很重要的“开放世界假设提醒”：<strong>原文没提到某种关系，不代表它不存在；不能把未说明的内容断言为否定事实。</strong>这能减少“手册没写，所以一定没有”的过度推断。</p>
+
+      <h3>10.3 真流式 SSE：为什么先给 sources，再给字？</h3>
+      <p>SSE（Server-Sent Events）是一种服务器单向推送协议。项目不是“等整段答案生成完再一次性返回”，而是把 LLM 的 <code>delta.content</code> 逐片转发给前端。事件顺序是：</p>
+      <div class="formula">meta → sources → delta → delta → … → done <span>sources 在 LLM 首字之前到达，用户先看到“引用了哪些块”</span></div>
+
+      <figure class="fig big">
+        <svg viewBox="0 0 860 390" role="img" aria-label="SSE 时序">
+          <defs><marker id="ar8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#b0431f"/></marker></defs>
+          <text x="40" y="34" class="s-ttl">Client</text><text x="250" y="34" class="s-ttl">FastAPI</text><text x="470" y="34" class="s-ttl">QueryPipeline</text><text x="700" y="34" class="s-ttl">LLM</text>
+          <path d="M40 48 V340 M270 48 V340 M490 48 V340 M720 48 V340" stroke="#e8e1d3"/>
+          <path d="M40 78 H270" class="s-arrow" marker-end="url(#ar8)"/><text x="70" y="70" class="s-mono">POST /ask/stream</text>
+          <path d="M270 112 H490" class="s-arrow" marker-end="url(#ar8)"/><text x="300" y="104" class="s-mono">短锁读历史 + rewrite</text>
+          <path d="M490 146 H720" class="s-arrow" marker-end="url(#ar8)"/><text x="520" y="138" class="s-mono">检索 + 重排</text>
+          <path d="M490 180 H270" stroke="#0f6b60" stroke-width="1.2" fill="none" marker-end="url(#ar8)"/><text x="330" y="172" class="s-mono">event: sources</text>
+          <path d="M270 214 H40" stroke="#0f6b60" stroke-width="1.2" fill="none" marker-end="url(#ar8)"/><text x="80" y="206" class="s-mono">meta + sources</text>
+          <path d="M490 248 H720" class="s-arrow" marker-end="url(#ar8)"/><text x="520" y="240" class="s-mono">stream_answer</text>
+          <path d="M720 282 H490" stroke="#b0431f" stroke-width="1.2" fill="none" marker-end="url(#ar8)"/><text x="540" y="274" class="s-mono">delta.content</text>
+          <path d="M490 316 H40" stroke="#b0431f" stroke-width="1.2" fill="none" marker-end="url(#ar8)"/><text x="150" y="308" class="s-mono">event: delta（逐字）</text>
+          <path d="M490 352 H270" stroke="#9a7420" stroke-width="1.2" fill="none" marker-end="url(#ar8)"/><text x="300" y="344" class="s-mono">done + claims</text>
+          <text x="40" y="380" class="s-mono">先给“我引用了什么”，再给“我正在写什么”，最后给“我检查了什么”。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.16</span>真 SSE 的体验价值是 TTFT（首字时间）从几秒降到百毫秒级；代价是最终核验只能在流结束后做。</figcaption>
+      </figure>
+
+      <h3>10.4 引用门禁：真 ID、假 ID、无 ID</h3>
+      <p>引用校验分三层：</p>
+      <div class="steps">
+        <div class="step"><h5>抽取每句的 <code>[id]</code></h5><p>按段落和句末标点切分，找出每条陈述显式标注的引用。</p></div>
+        <div class="step"><h5>零容忍假 ID</h5><p>出现任何不在本次检索 <code>sources</code> 集合里的 ID，立即 fail-closed，返回 <code>CITATION_MISSING</code>。防止模型编造 <code>[c_999]</code>。</p></div>
+        <div class="step"><h5>段落级宽容继承</h5><p>如果一段末尾集中标注了合法 <code>[chunk_id]</code>，且段内没有假 ID，那么段首的过渡短句可以继承该段引用集合。这避免“逐句强制引用”把流畅写作误杀。</p></div>
+      </div>
+      <p>注意：没有合法引用的正文段落也会被拦截。也就是说，“不引用”不等于“安全”，它和“引用假 ID”一样危险。</p>
+
+      <h3>10.5 忠实度门禁：33ms 改成 99ms，怎么抓？</h3>
+      <div class="compare">
+        <div class="bad"><h5>数值/单位硬校验</h5><p>正则提取回答中所有带单位物理量：<code>33ms</code>、<code>35MPa</code>、<code>12%</code>、<code>1.0mD</code>。逐个回到对应引用源原文核对。原文是 33ms，回答写 99ms，即使挂着正确 <code>[c_nmr]</code>，也判“数值阈值与引用原文不一致”。</p></div>
+        <div class="good"><h5>中文 2-gram 语义重合</h5><p>跳过 12 字以内的过渡短句（如“首先看岩性条件。”）；对实质陈述抽 ASCII 技术词、带单位数值、连续汉字 2-gram。若与引用原文重合为 0，或覆盖率 &lt; 8%（且 token ≥8），判“关键术语与依据不符”。</p></div>
+      </div>
+      <p>为什么用 2-gram 而不是整句？中文没有空格，整句很容易被当成一个超长 token，导致“看起来完全没有重合”的误判；切成 2-gram 后，能更细地看术语是否真的出现在原文。它仍然是规则级检查，不是完美的语义 NLI，但能在 &lt;1ms 内抓住工程领域最致命的两类幻觉：<strong>改数字</strong>和<strong>完全脱离原文胡编</strong>。</p>
+
+      <figure class="fig">
+        <svg viewBox="0 0 820 300" role="img" aria-label="引用与忠实度双门禁">
+          <rect x="30" y="40" width="360" height="210" fill="rgba(42,90,134,.04)" stroke="rgba(42,90,134,.25)"/>
+          <text x="48" y="68" class="s-ttl">引用门：ID 是否存在</text>
+          <text x="48" y="96" class="s-lbl">回答：……耐温上限为 99ms [c_nmr]。</text>
+          <text x="48" y="120" class="s-lbl-s">① [c_nmr] 在 sources 里吗？→ 是</text>
+          <text x="48" y="140" class="s-lbl-s">② 这段有没有假 ID？→ 无</text>
+          <text x="48" y="160" class="s-lbl-s">③ 这一段有没有任何合法引用？→ 有</text>
+          <text x="48" y="192" class="s-mono">引用门通过：ID 真，不代表数字真。</text>
+          <rect x="430" y="40" width="360" height="210" fill="rgba(176,67,31,.04)" stroke="rgba(176,67,31,.25)"/>
+          <text x="448" y="68" class="s-ttl">忠实度门：数字是否对</text>
+          <text x="448" y="96" class="s-lbl">原文 [c_nmr]：耐温上限为 33ms。</text>
+          <text x="448" y="120" class="s-lbl">回答：耐温上限为 99ms [c_nmr]。</text>
+          <text x="448" y="144" class="s-lbl-s">33ms vs 99ms → 数值不一致</text>
+          <text x="448" y="164" class="s-lbl-s">→ fail-closed，返回安全提示</text>
+          <text x="448" y="196" class="s-mono">这就是“挂真引用改数字”的抓法。</text>
+          <text x="30" y="278" class="s-lbl-s">双门禁顺序：先查“引用对象存不存在”，再查“引用内容对不对”。两道都过，才允许把答案当最终答案。</text>
+        </svg>
+        <figcaption><span class="fno">FIG.17</span>引用门管“有没有出处”，忠实度门管“出处是否支持这句话”。两道门都 fail-closed。</figcaption>
+      </figure>
+
+      <h3>10.6 流式已吐字，最后被拦截怎么办？</h3>
+      <p>这是流式 RAG 的固有矛盾：首字要快，核验要等完整答案。项目采取“前吐增量 + 尾包权威判决”：<code>done</code> 事件带 <code>retrieval_status</code>（<code>ok</code> / <code>citation_missing</code> / <code>faithfulness_failed</code>）、安全文案与逐条 <code>claims</code>。前端收到失败状态后，把消息气泡刷新成安全提示，并亮出失败原因。用户先看到内容，最终以 <code>done</code> 为准。</p>
+
+      <details class="qa"><summary>自测：为什么不能只做引用校验，不做数值校验？</summary><div class="a"><p>因为引用 ID 只能证明“这句话声称来自某个块”，不能证明“块里真的写了这个数字”。模型可以复制一个合法 ID，同时篡改数值。数值/单位校验是第二道独立检查。</p></div></details>
+      <details class="qa"><summary>自测：流式输出被最终拦截，是不是“白做了”？</summary><div class="a"><p>不是。流式降低了等待焦虑和 TTFT；最终拦截保证不会把错误答案留在界面上。前端会把气泡刷新为安全提示，并保留失败原因，体验与严谨性折中。</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c11">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">11</div>
+        <div><div class="ch-kicker">GATE B EVIDENCE</div><h2 class="ch-title">验收：Gate B 的数字，到底该怎么读</h2></div>
+      </div>
+      <p class="ch-lead">面试里最容易“背数字”却讲不清的是验收。0.9739 不是“准确率”，2433.5ms 不是“平均延迟”，85 个单测也不等于“全部生产就绪”。这一章教你按“环境、输入、指标、边界”四件事读数字。</p>
+
+      <div class="bars">
+        <div class="barrow"><div class="lab">Overall Recall@10</div><div class="bartrack"><div class="barfill" style="width:97.39%"></div></div><div class="val">0.9739</div></div>
+        <div class="barrow"><div class="lab">Answerable Recall</div><div class="bartrack"><div class="barfill new" style="width:100%"></div></div><div class="val">1.000</div></div>
+        <div class="barrow"><div class="lab">Multi-turn Recall</div><div class="bartrack"><div class="barfill gold" style="width:95%"></div></div><div class="val">0.950</div></div>
+        <div class="barrow"><div class="lab">Abstain Accuracy</div><div class="bartrack"><div class="barfill blue" style="width:100%"></div></div><div class="val">25/25</div></div>
+        <div class="barrow"><div class="lab">Citation Precision</div><div class="bartrack"><div class="barfill new" style="width:100%"></div></div><div class="val">1.000</div></div>
+        <div class="barrow"><div class="lab">Faithfulness</div><div class="bartrack"><div class="barfill new" style="width:100%"></div></div><div class="val">16/16</div></div>
+        <div class="legend"><span><i style="background:var(--rust)"></i>召回</span><span><i style="background:var(--teal)"></i>拒答/忠实</span><span><i style="background:var(--gold)"></i>多轮</span><span><i style="background:var(--blue)"></i>拒答</span></div>
+      </div>
+
+      <h3>11.1 100 题不是“100 道随便出的题”</h3>
+      <p>数据集由 55 个可答题、25 个域外拒答题、20 组多轮题（每组 3 轮）组成：<strong>100 个 item，140 次查询</strong>。总耗时 138.69s。多轮题按“组”计 item，所以 55 + 25 + 20 = 100；查询数则是 55 + 25 + 60 = 140。</p>
+      <div class="tw">
+        <table>
+          <thead><tr><th>指标</th><th>数值</th><th>它在问什么</th></tr></thead>
+          <tbody>
+            <tr><td><code>overall_recall_at_10</code></td><td><strong>0.9739</strong></td><td>正确证据有没有进前 10 条？</td></tr>
+            <tr><td>answerable recall</td><td><strong>1.0</strong></td><td>可答题里，正确证据是否全部召回？</td></tr>
+            <tr><td>multi-turn recall</td><td><strong>0.95（57/60）</strong></td><td>多轮改写后，是否仍能找回正确证据？</td></tr>
+            <tr><td>abstain accuracy</td><td><strong>1.0（25/25）</strong></td><td>域外问题是否全部拒答，而不是硬编？</td></tr>
+            <tr><td>citation precision</td><td><strong>1.0</strong></td><td>答案里的引用 ID 是否全部合法？</td></tr>
+            <tr><td>faithfulness</td><td><strong>1.0（16 golden claims）</strong></td><td>核心 claim 是否与引用原文一致？</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note warn"><span class="label">必须说清的边界</span><p>100 题语料是“32 个构造章节、单一手册、受控 <code>GroundedEvalLLM</code> 从原文抽句作答”，不是 100 篇真实文档，也不是外部 DeepSeek 自由生成。它证明的是“检索、引用、拒答、忠实度门禁在受控条件下可复现”，不证明真实抽取 F1 或 RAGAS answer relevancy。3 条多轮漏召回的具体归因未展开；3 道 global 综述题全部命中，不能笼统说“global 路由坏了”。</p></div>
+
+      <h3>11.2 20 并发：P95 不是平均</h3>
+      <p><code>P95 = 2433.5ms</code> 的意思是：20 个请求里，95% 的请求延迟低于这个值；它不是“平均 2.4 秒”。最终 <code>wall_ms=2444.0</code>，SLO 2500ms，余量 <strong>66.5ms</strong>；<code>pipeline_inits=1</code> 说明单例没有被重复初始化，<code>error_rate=0.0%</code> 说明没有失败请求。</p>
+      <p>第二次 <code>/readyz</code> 探测 <code>11.84ms</code>，检查四件事：Neo4j 连通、三索引 ONLINE + 维度、Embedding + Reranker 模型加载、LLM Key 与熔断器状态。SSE 事件实测为 <code>['meta','sources','delta','delta','done']</code>，证明不是“假流式一次性返回”。</p>
+
+      <h3>11.3 20 次强杀：幂等不是口号</h3>
+      <p>20 次 <code>proc.kill()</code> 覆盖 6 个阶段：extracting 7 次、validating 2 次、building 3 次、embedding 3 次、resolution_review 2 次、publishing 3 次。每次杀完继续跑，最终图谱 SHA256 与基线一致：<code>5e31009a860f</code>。</p>
+      <p>为什么能一致？三个支柱：内容哈希 ID（不是数组下标）、<code>MERGE (id, graph)</code>（重复写不产生重复节点）、<code>atomic_json</code>（检查点要么旧版完整、要么新版完整）。这就是“断点续跑”与“幂等”的区别：前者是能继续，后者是继续完的结果与没断一样。</p>
+
+      <h3>11.4 其他证据：OCR、单测、前端</h3>
+      <div class="grid g3">
+        <div class="card teal"><div class="num">OCR</div><h5>2 页 / 2.154s</h5><p>Tesseract 5.5.3，200dpi，2 页全栅格表；30 个 HTML 切分块 100% 续表头；加密 PDF 抛 <code>InputError</code>。</p></div>
+        <div class="card gold"><div class="num">TEST</div><h5>85 / 85</h5><p><code>unittest discover</code> 全通过，归档记录 39.753s；覆盖配置、OCR、Chunker、EDC、Web 锁与忠实度合约。</p></div>
+        <div class="card blue"><div class="num">BUILD</div><h5>15.70s</h5><p><code>npm.cmd --prefix web run build</code> 零报错生成 <code>web/dist/</code>，前端产物可构建。</p></div>
+      </div>
+
+      <h3>11.5 Gate B 与 Gate C：现在做到哪，未来还缺什么</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>维度</th><th>Gate B（当前部门级）</th><th>Gate C（远期企业级）</th></tr></thead>
+          <tbody>
+            <tr><td>权限</td><td>Neo4j <code>graph</code> 字段逻辑隔离；Manifest 预留 <code>tenant_id</code></td><td>OIDC/JWT、RBAC、检索前 ACL 下推、PII 脱敏</td></tr>
+            <tr><td>任务/存储</td><td>FastAPI 进程内线程池 + SQLite WAL + <code>DATA/turns/</code></td><td>Redis + Arq/Celery 多 Worker + PostgreSQL 共享状态</td></tr>
+            <tr><td>推理</td><td>同进程线程安全单例 + CPU INT8 微批</td><td>TEI / vLLM 独立推理集群 + GPU，支持长窗口全量重排</td></tr>
+            <tr><td>可观测</td><td>JSON Trace + <code>/readyz</code> 四探针 + 熔断</td><td>OpenTelemetry + Prometheus + KMS 轮换</td></tr>
+            <tr><td>未做</td><td colspan="2">Gate C 的 ACL/OIDC/审计/Redis/KMS/OTel 仍未做；同名同类型实体仍无法自动拆分；OCR 只测 2 页英文栅格表；20 并发是进程内 TestClient，不是跨网络压测。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <details class="qa"><summary>面试时怎么用一段话讲这组数字？</summary><div class="a"><p>“在 2026-11-27 的 Gate B 环境里，85 个单测全过；100 题 / 140 次查询的 Recall@10 是 0.9739，域外拒答 25/25，引用与 16 条 golden claim 忠实度都是 1.0；20 并发真实中文 Cross-Encoder 的 P95 是 2433.5ms，低于 2500ms SLO；20 次全阶段强杀后图谱哈希一致。边界是 100 题受控语料、OCR 只测 2 页、并发是进程内，不是生产集群。”</p></div></details>
+    </div>
+  </section>
+
+  <section class="chapter" id="c12">
+    <div class="wrap">
+      <div class="ch-head">
+        <div class="ch-no">12</div>
+        <div><div class="ch-kicker">INTERVIEW & GLOSSARY</div><h2 class="ch-title">高频面试题 + 术语词典：把话讲成人话</h2></div>
+      </div>
+      <p class="ch-lead">最后一章是“自测 + 速查”。24 道题覆盖 RAG 基础、切分、检索、图谱、评估与工程；术语词典把全书的词收在一处。建议先合上答案，用自己的话讲一遍，再展开对照。</p>
+
+      <h3>12.1 24 道高频题（先自测，再展开）</h3>
+      <details class="qa"><summary>1. RAG 和微调的区别？什么时候一起用？</summary><div class="a"><p>RAG 管“知识从哪来”，可更新、可溯源；微调控“模型怎么表现”，管风格、格式、领域语感。事实密集、频繁更新用 RAG；固定风格、工具调用、低延迟小模型可用微调。生产上常组合：RAG 提供证据，微调让模型更会使用证据。</p></div></details>
+      <details class="qa"><summary>2. Chunk 应该多大？为什么不能一刀切？</summary><div class="a"><p>取决于文档结构与嵌入模型窗口。块太小丢上下文，块太大稀释向量。项目用父子块：子块 100 token 负责精准召回，父块 512–1500 token 负责完整阅读。信息密集的手册可把父块下调到 800，避免“目录式穷举”。</p></div></details>
+      <details class="qa"><summary>3. Overlap 的作用是什么？过大会怎样？</summary><div class="a"><p>Overlap 防止切点正好切断一句话，让相邻块共享边界上下文。过大会导致重复内容多、索引膨胀、检索结果重复，还可能把预算吃穿。项目子块 overlap 最多 20 token，且回收时还要保证不超过 effective_budget。</p></div></details>
+      <details class="qa"><summary>4. Embedding 和余弦相似度是什么关系？</summary><div class="a"><p>Embedding 把文本变成向量；余弦相似度衡量两个向量方向是否接近。它不看长度，适合比较语义方向。注意：相似度高不等于“这句话能回答问题”，所以还需要重排与证据校验。</p></div></details>
+      <details class="qa"><summary>5. HNSW 是什么？为什么它是近似检索？</summary><div class="a"><p>HNSW 是分层可导航小世界图：上层稀疏、下层密集，查询从上层快速跳到大致区域，再在局部找邻居。它不遍历全部向量，所以是近似最近邻，换来回数量级的加速；工程上关注 Recall@K，而不是绝对最近。</p></div></details>
+      <details class="qa"><summary>6. BM25 的 k1 和 b 分别控制什么？</summary><div class="a"><p>k1 控制词频饱和：出现次数越多分数越高，但不会无限涨；b 控制文档长度惩罚：b=1 惩罚最强，b=0 不惩罚。项目用 k1=1.5、b=0.75，兼顾技术词重复与长文档。</p></div></details>
+      <details class="qa"><summary>7. 为什么混合检索用 RRF，而不是分数相加？</summary><div class="a"><p>稠密余弦在 [0,1]，BM25 无上界，直接相加会让某一通道的数值尺度主导。RRF 只看名次，按 1/(k+rank) 发积分，天然把不同尺度拉到同一张榜上；k=60 让名次差距更平滑。</p></div></details>
+      <details class="qa"><summary>8. Recall@K、MRR、nDCG 的区别？</summary><div class="a"><p>Recall@K 问“正确答案有没有进前 K”；MRR 问“第一条相关结果排多靠前”；nDCG 同时考虑位置与相关等级，越相关越靠前分越高。RAG 首先看 Recall@K，因为没召回后面全输。</p></div></details>
+      <details class="qa"><summary>9. Bi-Encoder 和 Cross-Encoder 的区别？</summary><div class="a"><p>Bi-Encoder 分别编码 query 和 doc，可预计算 doc 向量，快，适合粗召回；Cross-Encoder 把 query+doc 一起读，能看细粒度交互，准，但每条都要跑一次，适合少量精排。</p></div></details>
+      <details class="qa"><summary>10. 有了向量召回，为什么还要 Reranker？</summary><div class="a"><p>向量是“压缩后的语义摘要”，会丢词序、否定、数字条件等细节；Reranker 在少量候选上做联合阅读，能把“字面很像但答非所问”的段落压下去。它解决的是排序精度，不是召回广度。</p></div></details>
+      <details class="qa"><summary>11. 多轮 RAG 为什么先改写 Query，而不是把历史全塞给生成？</summary><div class="a"><p>检索器只读一条 query，不读对话历史。不改写，“它”就会被拿去搜。生成阶段再补历史，召回已经错了。改写要把指代补全成可检索的完整实体与条件。</p></div></details>
+      <details class="qa"><summary>12. Parent-Child / Small-to-Big 解决什么？</summary><div class="a"><p>解决“搜索要小、阅读要大”的矛盾。子块小，向量聚焦、匹配准；父块大，保留前后条件与表格。命中子块后沿 parent_chunk_id 回填父块，兼顾召回精度与生成上下文。</p></div></details>
+      <details class="qa"><summary>13. Contextual Retrieval 是什么？</summary><div class="a"><p>在子块前面注入文档/章节面包屑，让同一句话在不同章节中有不同语境。代价是面包屑占 token，所以必须用真实 tokenizer 扣除 prefix_tokens，否则会静默截断正文。</p></div></details>
+      <details class="qa"><summary>14. GraphRAG 和 Vector RAG 的区别？</summary><div class="a"><p>Vector RAG 主要靠语义近邻；GraphRAG 显式建实体/事实/关系，能做多跳、同义穿透、条件约束与路径证据。代价是抽取与建图成本高。不是所有场景都需要图：单跳事实问答，向量+重排可能足够。</p></div></details>
+      <details class="qa"><summary>15. HyperFact 和 SPO 三元组的区别？</summary><div class="a"><p>SPO 只有主谓宾，条件、数值、前提容易散落；HyperFact 把完整 statement、所有实体、qualifiers、evidence 冻结成一个事实节点。它保留“且/或/前提”，检索时整条事实一起走，不会只剩一个数字。</p></div></details>
+      <details class="qa"><summary>16. 本地 PPR 是什么？用一句话讲。</summary><div class="a"><p>让一群随机冲浪者从本次查询的种子节点出发，55% 沿图边继续走、45% 跳回种子，最后看哪些节点被访问得最多。它是“相对于问题的局部重要性”，不是全网权威度。</p></div></details>
+      <details class="qa"><summary>17. 为什么 damping 设 0.55，而不是 0.85？</summary><div class="a"><p>0.85 适合衡量全网权威，会让能量走得很远；问答要聚焦局部，0.55 让 1–2 跳证据保留高能量，3–4 跳快速衰减，抑制远端噪声与多义污染。</p></div></details>
+      <details class="qa"><summary>18. 为什么 Entity↔Chunk 权重只有 0.6？</summary><div class="a"><p>“砂岩”“孔隙度”这类高频词出现在大量段落，纯共现边权重高会让能量瞬间扩散到全库（Hub Hijacking）。压低共现边，抬高 Fact↔Chunk（1.2）与 Fact↔Entity（1.0），逼能量沿“事实→原文”走。</p></div></details>
+      <details class="qa"><summary>19. 实体消歧为什么要“非破坏性”？</summary><div class="a"><p>合并节点是单向有损操作，误判后无法拆回。项目用带 weight 和 run_id 的 <code>:SYNONYM_OF</code> 边，保留两个节点与各自上下文；检索能沿边穿透，出错能按 run_id 回滚。</p></div></details>
+      <details class="qa"><summary>20. 版本化向量索引解决什么问题？</summary><div class="a"><p>换 embedding 模型或维度后，旧索引不能再用。索引名带模型指纹与维度，查询只认当前版本；Neo4j 同一 Label/property 只能有一个向量索引，所以还要“发现同 Schema 索引”或“先删旧再建新”。</p></div></details>
+      <details class="qa"><summary>21. V1→V2 为什么先写新再切，而不是先删旧？</summary><div class="a"><p>先删旧会产生知识真空：V2 抽到一半崩了，线上没书可读。项目先写 <code>is_active=false</code> 的 V2，全部就绪后单事务翻转 V1/V2，最后 GC 旧节点；失败时 V1 仍在线。</p></div></details>
+      <details class="qa"><summary>22. 引用校验和忠实度校验有什么区别？</summary><div class="a"><p>引用校验查“ID 是否来自本次 sources、段落有没有合法引用”；忠实度查“引用原文是否真的支持这句话”，包括数值/单位一致与中文 2-gram 术语重合。前者管出处真假，后者管内容对不对。</p></div></details>
+      <details class="qa"><summary>23. RAG 评估怎么做？LLM-as-judge 有什么坑？</summary><div class="a"><p>分三层：检索（Recall@K、MRR、nDCG）、生成（faithfulness、answer relevancy、citation）、端到端（任务成功率、延迟、拒答）。LLM-as-judge 成本低但有偏差、怕长答案、怕自洽幻觉；关键数字仍需规则校验或人工金标。</p></div></details>
+      <details class="qa"><summary>24. Gate B 和 Gate C 的区别？生产还缺什么？</summary><div class="a"><p>Gate B 是部门级单机：单租户 graph 隔离、进程内线程池、SQLite、CPU INT8、JSON Trace/readyz。Gate C 才是企业级：OIDC/RBAC/ACL 下推、Redis/Postgres、TEI/vLLM GPU、OTel/Prometheus/KMS。当前没做多租户 ACL、审计、分布式队列与跨网络压测。</p></div></details>
+
+      <h3>12.2 术语词典（输入关键词可过滤）</h3>
+      <div class="glossary">
+        <div class="searchbox"><input id="termSearch" type="search" placeholder="输入术语，如 PPR、RRF、HyperFact……" aria-label="搜索术语"><span>60 TERMS</span></div>
+        <div class="terms">
+          <div class="term"><b>RAG</b><small>Retrieval-Augmented Generation</small><p>先检索外部证据，再让模型据证生成；核心是“找对证据 + 可核验”。</p></div>
+          <div class="term"><b>语料 / Corpus</b><small>知识源</small><p>被检索的文档集合。语料质量、版面结构、更新版本，决定 RAG 上限。</p></div>
+          <div class="term"><b>Chunk</b><small>文本块</small><p>从长文档切出的检索单元。太大稀释向量，太小丢上下文。</p></div>
+          <div class="term"><b>Embedding</b><small>嵌入 / 向量</small><p>把文本压成一串数字，语义相近的文本向量距离近。</p></div>
+          <div class="term"><b>余弦相似度</b><small>Cosine Similarity</small><p>看两个向量的夹角，不看长度；常用于语义检索打分。</p></div>
+          <div class="term"><b>向量索引</b><small>Vector Index</small><p>为海量向量建立的可快速近邻搜索结构，避免逐条比对。</p></div>
+          <div class="term"><b>HNSW</b><small>分层可导航小世界图</small><p>多层图索引，从粗到细跳转；是近似最近邻，用少量召回换速度。</p></div>
+          <div class="term"><b>ANN</b><small>Approximate Nearest Neighbor</small><p>近似最近邻：不保证全局最近，但通常足够快、足够准。</p></div>
+          <div class="term"><b>BM25</b><small>关键词打分</small><p>按词频、稀有度、文档长度打分的经典检索算法，擅长型号、数字、缩写。</p></div>
+          <div class="term"><b>IDF</b><small>逆文档频率</small><p>一个词越稀有，区分度越高，权重越大；越常见越不值钱。</p></div>
+          <div class="term"><b>混合检索</b><small>Hybrid Retrieval</small><p>同时走向量与关键词两路，兼顾语义相近与字面精确。</p></div>
+          <div class="term"><b>RRF</b><small>Reciprocal Rank Fusion</small><p>按名次发积分融合多路结果，避免不同分数量尺直接相加。</p></div>
+          <div class="term"><b>Top-K</b><small>前 K 条</small><p>检索返回的候选数量。K 太小漏，太大噪声多；通常宽召回再精排。</p></div>
+          <div class="term"><b>Recall@K</b><small>召回率</small><p>正确证据有没有出现在前 K 条里；RAG 检索阶段最先看的指标。</p></div>
+          <div class="term"><b>MRR</b><small>平均倒数排名</small><p>第一条相关结果排得越靠前，分数越高；衡量“首个命中”的质量。</p></div>
+          <div class="term"><b>nDCG</b><small>归一化折损累计增益</small><p>同时考虑位置与相关等级，越相关越靠前得分越高。</p></div>
+          <div class="term"><b>Reranker</b><small>重排器</small><p>对粗召回候选做二次精排，通常用 Cross-Encoder；更准但更贵。</p></div>
+          <div class="term"><b>Bi-Encoder</b><small>双塔编码</small><p>query 与 doc 分别编码后算相似度，可预计算，适合粗召回。</p></div>
+          <div class="term"><b>Cross-Encoder</b><small>交叉编码</small><p>把 query+doc 一起读，逐条打分；准，但不能预计算 doc。</p></div>
+          <div class="term"><b>Contextual Retrieval</b><small>上下文检索</small><p>给子块加文档/章节面包屑，让同一句话在不同章节有不同语境。</p></div>
+          <div class="term"><b>Parent-Child</b><small>父子分块</small><p>子块负责精准召回，父块负责完整阅读；解决“小 vs 大”的矛盾。</p></div>
+          <div class="term"><b>Small-to-Big</b><small>小找大</small><p>命中子块后回填父块，把分散证据还原成完整上下文。</p></div>
+          <div class="term"><b>Tokenizer</b><small>分词器</small><p>把文本切成模型 token 的工具；不同模型切法不同，必须用真实 tokenizer 计数。</p></div>
+          <div class="term"><b>Context Window</b><small>上下文窗口</small><p>模型一次能读的最大 token 数；超出的部分会被截断或报错。</p></div>
+          <div class="term"><b>Truncation</b><small>截断</small><p>超出窗口的部分被静默丢弃；最危险的是不报错，关键尾句直接消失。</p></div>
+          <div class="term"><b>OCR</b><small>光学字符识别</small><p>把扫描图上的文字识别成文本；表格还需要版面重建，否则列关系会丢。</p></div>
+          <div class="term"><b>TSV</b><small>制表符分隔值</small><p>这里指 OCR 的版面数据格式：每个词块带 text、left、top、width、height。</p></div>
+          <div class="term"><b>Bounding Box</b><small>包围盒</small><p>一个词块在页面上的矩形范围 (x, y, w, h)；坐标聚类的输入。</p></div>
+          <div class="term"><b>Coordinate Clustering</b><small>坐标聚类</small><p>按 y 聚成行、按 x 间隙切列，把散落词块还原成表格结构。</p></div>
+          <div class="term"><b>AC 自动机</b><small>Aho–Corasick</small><p>多模式字符串匹配：Trie + fail 指针，一次扫描找多个术语，长词优先。</p></div>
+          <div class="term"><b>NFKC</b><small>Unicode 归一化</small><p>把全角/半角、兼容字符统一；归一化会改位置，所以需要偏移映射。</p></div>
+          <div class="term"><b>HyperFact</b><small>多元原子事实</small><p>把完整陈述、多个实体、条件、证据冻结成一个 Fact 节点，不拆成断掉的 SPO。</p></div>
+          <div class="term"><b>SPO</b><small>主谓宾三元组</small><p>最简关系表示；简单关系好用，带条件/多变量的工程事实容易丢信息。</p></div>
+          <div class="term"><b>EDC</b><small>Extract–Define–Canonicalize</small><p>先抽取，再给每个实体当前语境定义，最后把自由类型收敛到标准标签。</p></div>
+          <div class="term"><b>实体消歧</b><small>Entity Resolution</small><p>判断两个名字是否指同一实体；项目分 same_entity / is_a / abstain 三态。</p></div>
+          <div class="term"><b>同义边</b><small>SYNONYM_OF</small><p>不合并节点，只加一条带权重/批次 ID 的边；可穿透、可回滚。</p></div>
+          <div class="term"><b>超图</b><small>Hypergraph</small><p>用 Fact 节点连接多个实体和原文块，表达“多参与者 + 条件”的事实。</p></div>
+          <div class="term"><b>Manifest</b><small>清单 / 状态机</small><p>记录入库阶段、版本、哈希与检查点；用于断点续跑与一致性校验。</p></div>
+          <div class="term"><b>幂等</b><small>Idempotence</small><p>同一操作重复执行，结果一致；强杀重跑后图谱哈希不变就是幂等。</p></div>
+          <div class="term"><b>原子写</b><small>Atomic Write</small><p>写临时文件 → fsync → os.replace；读到的文件要么完整旧版，要么完整新版。</p></div>
+          <div class="term"><b>V1 / V2</b><small>文档版本</small><p>旧版在线、新版影子预写；单事务翻转 is_active，再 GC 旧版。</p></div>
+          <div class="term"><b>GC</b><small>垃圾回收</small><p>删除不再被任何文档/事实引用的专属节点与空边；共享实体保留。</p></div>
+          <div class="term"><b>PPR</b><small>Personalized PageRank</small><p>带个性化重启的 PageRank：能量围绕查询种子扩散，衡量局部重要性。</p></div>
+          <div class="term"><b>Personalized PageRank</b><small>个性化 PageRank</small><p>随机冲浪者按概率沿边走，并按概率跳回查询种子，而不是随机跳全网。</p></div>
+          <div class="term"><b>Damping</b><small>阻尼系数</small><p>沿边继续走的概率；项目 0.55，即 45% 跳回种子，强调局部聚焦。</p></div>
+          <div class="term"><b>Hub Hijacking</b><small>枢纽劫持</small><p>高频词通过共现边把能量扩散到全库，淹没真正证据；靠压低 Entity↔Chunk 权重抑制。</p></div>
+          <div class="term"><b>Recognition Memory</b><small>识别记忆过滤</small><p>PPR 前先筛掉“看似相关但没用”的 Fact 种子，防止噪声沿图扩散。</p></div>
+          <div class="term"><b>SSE</b><small>Server-Sent Events</small><p>服务器单向推送协议；项目用 meta→sources→delta→done 做真流式。</p></div>
+          <div class="term"><b>TTFT</b><small>Time To First Token</small><p>首字时间；真流式的核心体验指标，不是总耗时。</p></div>
+          <div class="term"><b>Citation</b><small>引用</small><p>答案标注来源 chunk_id；引用门查 ID 是否真实、段落是否有合法引用。</p></div>
+          <div class="term"><b>Faithfulness</b><small>忠实度</small><p>答案是否真的由引用原文支持；项目查数值/单位与中文 2-gram 术语重合。</p></div>
+          <div class="term"><b>Fail-Closed</b><small>失败即关闭</small><p>不确定就拒答/拦截，不把可能有错的答案放出去；引用与忠实度门禁都是 fail-closed。</p></div>
+          <div class="term"><b>ACL</b><small>访问控制列表</small><p>按用户/角色限制可检索的文档；Gate C 要做检索前权限下推。</p></div>
+          <div class="term"><b>GraphRAG</b><small>图增强 RAG</small><p>用实体/事实/关系图补充向量检索，支持多跳、同义穿透与路径证据。</p></div>
+          <div class="term"><b>GDS</b><small>Graph Data Science</small><p>Neo4j 图算法插件；项目用 scipy 本地 PPR，避免依赖 GDS。</p></div>
+          <div class="term"><b>INT8</b><small>8 位量化</small><p>把模型权重压到 8 位整数，降低 CPU 内存与算力开销；需实测精度保真。</p></div>
+          <div class="term"><b>Micro-batch</b><small>微批</small><p>把短时间窗内到达的请求合并成小批推理；项目 25ms 窗口 + batch_size=8。</p></div>
+          <div class="term"><b>Query Rewriting</b><small>查询改写</small><p>把多轮指代、口语问题改写成可检索的完整 query；改写错，后面全错。</p></div>
+          <div class="term"><b>Lost in the Middle</b><small>中间信息丢失</small><p>长上下文中间段的证据容易被模型忽略；所以父块不能无限大，证据要排布合理。</p></div>
+          <div class="term"><b>RAGAS</b><small>RAG 评估框架</small><p>常用 faithfulness、answer relevancy、context precision/recall 等指标；适合生成侧评估，但不能替代检索金标。</p></div>
+        </div>
+      </div>
+
+      <h3>12.3 一页公式速查</h3>
+      <div class="grid g2">
+        <div class="card teal"><h5>余弦相似度</h5><div class="formula">cos(A,B) = A·B / (‖A‖‖B‖)</div><p>只看方向，不看长度。</p></div>
+        <div class="card gold"><h5>RRF</h5><div class="formula">Σ w<sub>i</sub> / (60 + rank<sub>i</sub>)</div><p>按名次融合，避免分数量尺。</p></div>
+        <div class="card rust"><h5>子块预算</h5><div class="formula">max(32, child_limit − prefix_tokens)</div><p>面包屑先占重量，正文只能用剩下的。</p></div>
+        <div class="card blue"><h5>实体主键</h5><div class="formula">sha256(type + name)[:16]</div><p>同名不同类，从 ID 就分开。</p></div>
+        <div class="card gold"><h5>PPR</h5><div class="formula">p<sup>t+1</sup> = αMp<sup>t</sup> + (1−α)v</div><p>55% 沿边走，45% 回种子。</p></div>
+        <div class="card teal"><h5>父块汇总</h5><div class="formula">max(child_rrf×4 + ppr×3) + Σ(fact×3 + rec×0.5)</div><p>子块、事实、PPR 三路折算到父块。</p></div>
+      </div>
+
+      <div class="pull">如果只能记三句话：<br>① RAG 是“先找证据，再作答”；<br>② GraphRAG 是“把证据之间的结构也找出来”；<br>③ 生产级 RAG 是“每个答案都能被证据和门禁检查”。<small>—— 这比背 100 个术语更有用</small></div>
+    </div>
+  </section>
+
+<!-- CONTENT -->
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <h4>RAG 解剖课 · 图解手册</h4>
+      <p>这份 HTML 是学习稿，不是项目验收报告。项目数字与实现细节来自《GraphRAG 资深工程师全链路技术手册》及模块归档；涉及未独立复跑的数字，均按手册口径标注。</p>
+      <p class="fmeta">单文件 · 离线可读 · 2026-11-27 · 面向 RAG 初学者</p>
+    </div>
+    <div>
+      <h4>配套材料</h4>
+      <ul>
+        <li>GraphRAG_资深工程师全链路技术手册.md</li>
+        <li>docs/modules/module-01 ~ module-06</li>
+        <li>待补全项严格验收标准与修复归档.md</li>
+      </ul>
+    </div>
+  </div>
+</footer>
+</div>
+
+<script>
+(function(){
+  var bar = document.querySelector('#progress span');
+  var links = [].slice.call(document.querySelectorAll('.rail nav a'));
+  var sections = links.map(function(a){ return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
+  function onScroll(){
+    var h = document.documentElement;
+    var max = h.scrollHeight - h.clientHeight;
+    var p = max > 0 ? h.scrollTop / max : 0;
+    if(bar) bar.style.transform = 'scaleX(' + p + ')';
+    var current = sections[0];
+    sections.forEach(function(s){ if(s.getBoundingClientRect().top <= 120) current = s; });
+    links.forEach(function(a){ a.classList.toggle('active', a.getAttribute('href') === '#' + (current ? current.id : '')); });
+  }
+  document.addEventListener('scroll', onScroll, {passive:true});
+  onScroll();
+
+  var search = document.getElementById('termSearch');
+  if(search){
+    search.addEventListener('input', function(){
+      var q = search.value.trim().toLowerCase();
+      [].slice.call(document.querySelectorAll('.term')).forEach(function(t){
+        t.classList.toggle('hide', q && t.textContent.toLowerCase().indexOf(q) < 0);
+      });
+    });
+  }
+
+  var printState = [];
+  window.addEventListener('beforeprint', function(){
+    printState = [];
+    [].slice.call(document.querySelectorAll('details.qa')).forEach(function(d){
+      printState.push([d, d.open]);
+      d.open = true;
+    });
+  });
+  window.addEventListener('afterprint', function(){
+    printState.forEach(function(p){ p[0].open = p[1]; });
+    printState = [];
+  });
+})();
+</script>
+</body>
+</html>

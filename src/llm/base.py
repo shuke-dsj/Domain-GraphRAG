@@ -32,3 +32,9 @@ class BaseLLM(ABC):
     def answer(self, context: str, query: str) -> str:
         """基于上下文生成最终回答"""
         ...
+
+    def stream_answer(self, context: str, query: str):
+        """流式生成最终回答增量片段（子类可覆写为真实 SSE token 流）。"""
+        ans = self.answer(context, query)
+        if ans:
+            yield ans

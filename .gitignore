@@ -51,3 +51,9 @@ CLAUDE.md
 .DS_Store
 Thumbs.db
 
+# Local Neo4j runtime, database files, logs and downloaded distribution
+.neo4j/
+
+# Local Tesseract OCR distribution
+.tesseract/
+tesseract-*.zip

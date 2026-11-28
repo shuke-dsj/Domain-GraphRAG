@@ -1,0 +1,98 @@
+[
+  {
+    "answer": "砂岩属于碎屑岩储层骨架岩石[c1]。",
+    "sources": [{"chunk_id": "c1", "text": "细砂岩与砂岩属于碎屑岩储层骨架岩石，有效孔隙度>=12%。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "砂岩属于碎屑岩储层骨架岩石[unknown]。",
+    "sources": [{"chunk_id": "c1", "text": "细砂岩与砂岩属于碎屑岩储层骨架岩石。"}],
+    "expected_supported": false,
+    "expected_faithful": false
+  },
+  {
+    "answer": "砂岩属于碎屑岩储层骨架岩石。",
+    "sources": [{"chunk_id": "c1", "text": "细砂岩与砂岩属于碎屑岩储层骨架岩石。"}],
+    "expected_supported": false,
+    "expected_faithful": false
+  },
+  {
+    "answer": "NMR测井设定T2截止值33ms用于区分束缚流体[c_nmr]。",
+    "sources": [{"chunk_id": "c_nmr", "text": "现场作业中NMR测井设定T2截止值33ms，用于区分砂岩束缚流体与可动流体。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "NMR测井设定T2截止值99ms用于区分束缚流体[c_nmr]。",
+    "sources": [{"chunk_id": "c_nmr", "text": "现场作业中NMR测井设定T2截止值33ms，用于区分砂岩束缚流体与可动流体。"}],
+    "expected_supported": true,
+    "expected_faithful": false
+  },
+  {
+    "answer": "依据规定，Ⅰ类有效储层要求孔隙度>=12%且渗透率>=1.0mD[c_res]。",
+    "sources": [{"chunk_id": "c_res", "text": "细砂岩有效孔隙度>=12%且渗透率>=1.0mD判定为Ⅰ类有效储层。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "依据规定，Ⅰ类有效储层要求孔隙度>=25%且渗透率>=50.0mD[c_res]。",
+    "sources": [{"chunk_id": "c_res", "text": "细砂岩有效孔隙度>=12%且渗透率>=1.0mD判定为Ⅰ类有效储层。"}],
+    "expected_supported": true,
+    "expected_faithful": false
+  },
+  {
+    "answer": "高压环形防喷器试压标准为35MPa且胶芯耐温上限150℃[c_bop]。",
+    "sources": [{"chunk_id": "c_bop", "text": "35MPa高压环形防喷器按照API-16A标准执行试压，密封胶芯耐温上限150℃。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "高压环形防喷器试压标准为70MPa且胶芯耐温上限300℃[c_bop]。",
+    "sources": [{"chunk_id": "c_bop", "text": "35MPa高压环形防喷器按照API-16A标准执行试压，密封胶芯耐温上限150℃。"}],
+    "expected_supported": true,
+    "expected_faithful": false
+  },
+  {
+    "answer": "潜油电泵由多级离心泵、保护器和潜油电机组成。上述机组适用于高产深井[c_esp]。",
+    "sources": [{"chunk_id": "c_esp", "text": "潜油电泵（ESP）由多级离心泵、保护器和潜油电机组成，适用于高产液深井采油作业。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "深层页岩气藏主要采用航天低温液氢火箭推进器实施井下机械压裂[c_esp]。",
+    "sources": [{"chunk_id": "c_esp", "text": "潜油电泵（ESP）由多级离心泵、保护器和潜油电机组成，适用于高产液深井采油作业。"}],
+    "expected_supported": true,
+    "expected_faithful": false
+  },
+  {
+    "answer": "当GR值超过95 API时指示纯泥岩基线，需采用Larionov公式校正泥质含量[c_gr]。",
+    "sources": [{"chunk_id": "c_gr", "text": "当GR值超过95 API时通常指示纯泥岩基线，需采用Larionov非线性公式校正泥质含量。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "当GR值超过15 API时指示纯泥岩基线[c_gr]。",
+    "sources": [{"chunk_id": "c_gr", "text": "当GR值超过95 API时通常指示纯泥岩基线，需采用Larionov非线性公式校正泥质含量。"}],
+    "expected_supported": true,
+    "expected_faithful": false
+  },
+  {
+    "answer": "泥岩地层富含钾铀钍放射性元素而呈现高GR异常[c_gr]。",
+    "sources": [{"chunk_id": "c_gr", "text": "自然伽马测井（GR）主要反映地层泥质含量，泥岩地层由于富含钾铀钍放射性元素而表现为高GR异常。"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  },
+  {
+    "answer": "补偿中子测井可直接区分束缚水，因此不需要密度曲线[c_gr][fake_id]。",
+    "sources": [{"chunk_id": "c_gr", "text": "自然伽马测井（GR）主要反映地层泥质含量。"}],
+    "expected_supported": false,
+    "expected_faithful": false
+  },
+  {
+    "answer": "Ⅱ类储层孔隙度范围为8%~12%，含油饱和度45%~60%[c_tbl]。",
+    "sources": [{"chunk_id": "c_tbl", "text": "| Ⅱ类 | 8%~12% | 0.2~1.0 | 45%~60% |"}],
+    "expected_supported": true,
+    "expected_faithful": true
+  }
+]
